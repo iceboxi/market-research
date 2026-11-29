@@ -47,7 +47,7 @@ def _text(value, where):
 
 def _symbol(value, symbols, where):
     symbol = _text(value, where)
-    if symbol not in symbols:
+    if symbols is not None and symbol not in symbols:
         raise DashboardError(f"{where} {symbol} 不在 pipeline 抓價的標的內；用 config/watchlist.yaml 的寫法，"
                              "例如 TAIEX、2408.TW、8299.TWO")
     return symbol
@@ -87,8 +87,11 @@ def _watch(item, symbols, where):
     return watch
 
 
-def parse_dashboard(text: str, symbols: set[str], where: str = "frontmatter") -> dict | None:
-    """The checked `dashboard:` block, or None when the file has no frontmatter."""
+def parse_dashboard(text: str, symbols: set[str] | None, where: str = "frontmatter") -> dict | None:
+    """The checked `dashboard:` block, or None when the file has no frontmatter.
+
+    `symbols=None` skips the priced-symbol check (rendering); CI passes the real set.
+    """
     raw, _ = split_frontmatter(text)
     if raw is None:
         return None

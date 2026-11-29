@@ -38,7 +38,7 @@ def test_every_knowledge_file_renders_all_tables_and_headings(path: Path):
 def test_link_rewrite_targets():
     link = LinkMapper({"README.md", "memory.md"}, repo_url="https://github.com/o/r")
     assert link("memory.md") == "memory.html"
-    assert link("README.md#固定標準") == "index.html#固定標準"
+    assert link("README.md#固定標準") == "guide.html#固定標準"
     assert link("../docs/TECHNICAL_PRICE_CONTEXT.md") == "https://github.com/o/r/blob/main/docs/TECHNICAL_PRICE_CONTEXT.md"
     assert link("https://example.com/a?b=1&c=2") == "https://example.com/a?b=1&c=2"
     assert link("#local") == "#local"
@@ -76,19 +76,27 @@ def test_malformed_input_never_raises(md: str):
     assert isinstance(body, str)
 
 
-def test_build_writes_index_first_with_nav_and_footer(tmp_path: Path):
+def test_build_writes_the_overview_first_and_moves_readme_to_the_guide(tmp_path: Path):
     src = tmp_path / "kb"
     src.mkdir()
     (src / "README.md").write_text("# 知識庫\n\n| 檔案 |\n| --- |\n| [memory.md](memory.md) |\n", encoding="utf-8")
-    (src / "memory.md").write_text("# 記憶體\n\n見 [README](README.md#知識庫)。\n", encoding="utf-8")
+    (src / "memory.md").write_text("---\ndashboard:\n  as_of: 2026-11-13\n  summary: 三檔觀望\n---\n"
+                                   "# 記憶體\n\n見 [README](README.md#知識庫)。\n", encoding="utf-8")
+    (src / "method-x.md").write_text("# 方法：X\n\n內容\n", encoding="utf-8")
     written = build_knowledge_site(src, tmp_path / "out", sha="abcdef1234",
                                    generated=datetime(2026, 11, 6, 1, 0, tzinfo=timezone.utc))
-    assert [p.name for p in written] == ["index.html", "memory.html"]
-    index = written[0].read_text(encoding="utf-8")
-    page = written[1].read_text(encoding="utf-8")
-    assert '<a href="memory.html">memory.md</a>' in index
-    assert '<a href="index.html#知識庫">README</a>' in page
+    assert [p.name for p in written] == ["index.html", "predictions.html", "guide.html", "memory.html", "method-x.html"]
+    guide = (tmp_path / "out" / "guide.html").read_text(encoding="utf-8")
+    page = (tmp_path / "out" / "memory.html").read_text(encoding="utf-8")
+    method = (tmp_path / "out" / "method-x.html").read_text(encoding="utf-8")
+    assert '<a href="memory.html">memory.md</a>' in guide and "<title>寫法 — 知識庫</title>" in guide
+    assert '<a href="guide.html#知識庫">README</a>' in page
     assert '<a href="memory.html" aria-current="page">記憶體</a>' in page
+    assert '<a href="index.html" aria-current="false">總覽</a>' in page
+    assert '<summary aria-current="false">參考</summary>' in page
+    assert '<summary aria-current="page">參考</summary>' in method
+    assert '<a href="method-x.html" aria-current="page">方法：X</a>' in method
+    assert '<a href="guide.html" aria-current="false">寫法</a>' in method
     assert 'href="../"' not in page  # #206: the report home is retired; Pages root redirects here
     assert "commit <code>abcdef1</code>" in page and "2026-11-06 09:00（台北）" in page
-    assert "<title>記憶體 — 知識庫</title>" in page
+    assert "<title>記憶體 — 知識庫</title>" in page and "三檔觀望" in page
