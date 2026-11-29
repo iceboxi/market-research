@@ -449,3 +449,80 @@ def evaluate(entries: list[dict], history: dict, now: datetime, bars_fn=None,
         if result["status"] == "miss":
             record.update(result, reason=None)
     return records
+
+
+# ---------------------------------------------------------------- dashboard (#211)
+
+ATR_SESSIONS = 14
+INDEX_SYMBOL = "TAIEX"
+
+
+def _atr(frame: pd.DataFrame) -> float | None:
+    """14-session arithmetic mean True Range including the latest bar (docs/TECHNICAL_PRICE_CONTEXT.md)."""
+    if len(frame) < ATR_SESSIONS + 1:
+        return None
+    high, low, close = (frame[c].astype(float).to_numpy() for c in ("high", "low", "close"))
+    ranges = [max(high[i] - low[i], abs(high[i] - close[i - 1]), abs(low[i] - close[i - 1]))
+              for i in range(len(frame) - ATR_SESSIONS, len(frame))]
+    return float(sum(ranges) / ATR_SESSIONS)
+
+
+def snapshot(symbols, bars_fn, since) -> tuple[dict, dict]:
+    """({symbol: latest completed close, previous close, change}, {symbol: frame}).
+
+    One symbol's failure is reported as not_evaluated and never blocks the others. ATR is only
+    computed for the index: stock bars can carry split breaks the snapshot does not rescale.
+    """
+    public, frames = {}, {}
+    for symbol in sorted(symbols):
+        try:
+            frame = bars_fn(symbol, since)
+            if frame is None or len(frame) < 2:
+                raise ValueError("行情少於 2 個交易日")
+        except Exception as error:  # isolation: the snapshot is extra to the review
+            public[symbol] = {"status": "not_evaluated", "reason": f"{type(error).__name__}：{error}"}
+            continue
+        frames[symbol] = frame
+        close, previous = float(frame["close"].iloc[-1]), float(frame["close"].iloc[-2])
+        item = {"status": "available", "date": pd.Timestamp(frame.index[-1]).date().isoformat(),
+                "close": round(close, 4), "prev_close": round(previous, 4),
+                "change_pct": round((close / previous - 1) * 100, 4)}
+        if symbol == INDEX_SYMBOL:
+            atr = _atr(frame)
+            item["atr14"] = round(atr, 4) if atr is not None else None
+            item["atr14_pct"] = round(atr / close * 100, 4) if atr is not None else None
+        public[symbol] = item
+    return public, frames
+
+
+def claim_levels(record: dict, frame: pd.DataFrame | None = None) -> list[dict]:
+    """The price lines a pending price claim watches; a return threshold needs its start close."""
+    claim = record["claim"]
+    kind = claim["kind"]
+    if kind in ("held", "close_at_check"):
+        return [{"role": "level", "price": float(claim["level"])}]
+    if kind == "range":
+        return [{"role": "low", "price": float(claim["low"])}, {"role": "high", "price": float(claim["high"])}]
+    if kind == "return" and frame is not None and record.get("start_session"):
+        start = date.fromisoformat(record["start_session"])
+        closes = [(pd.Timestamp(d).date(), float(c)) for d, c in frame["close"].items()]
+        before = [c for d, c in closes if d <= start]
+        if before:
+            return [{"role": "threshold", "price": before[-1] * (1 + claim["threshold_pct"] / 100)}]
+    return []
+
+
+def attach_distances(records: list[dict], public: dict, frames: dict) -> None:
+    """Add `levels` with distance_pct from the latest close to every pending price prediction."""
+    for record in records:
+        claim = record["claim"]
+        if record["status"] != "pending" or claim["kind"] == "manual":
+            continue
+        latest = public.get(claim["symbol"]) or {}
+        if latest.get("status") != "available":
+            continue
+        levels = claim_levels(record, frames.get(claim["symbol"]))
+        for level in levels:
+            level["price"] = round(level["price"], 4)
+            level["distance_pct"] = round((level["price"] / latest["close"] - 1) * 100, 4)
+        record["levels"] = levels

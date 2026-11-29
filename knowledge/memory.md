@@ -1,3 +1,27 @@
+---
+dashboard:
+  as_of: 2026-11-13
+  summary: 固定標準 v2 三檔都是觀望。南亞科、華邦電的 Base 比股價低一半以上，群聯的 Base 和股價接近；AI 讓供給吃緊的論點還沒失效，最強的反面是擴產已經確定。
+  watch:
+    - symbol: 8299.TWO
+      name: 群聯
+      stance: 觀望
+      level: 1366.6
+      level_label: 考慮買進價位（v2，11/12 收盤）
+      note: 存貨是淨值的 93.5%，營業現金流再連續 2 季為負就改為避開
+    - symbol: 2344.TW
+      name: 華邦電
+      stance: 觀望
+      level: 52.2
+      level_label: 考慮買進價位（v2，11/12 收盤）
+      note: 最近 4 季 ROE 合計低於 −10% 就改為避開
+    - symbol: 2408.TW
+      name: 南亞科
+      stance: 觀望
+      level: 132.1
+      level_label: 考慮買進價位（v2，11/12 收盤）
+      note: 最近 4 季 ROE 合計低於 −10% 就改為避開
+---
 # 記憶體
 
 最後更新：2026-11-13（深度更新 3，規則 v2）｜標的：2408 南亞科（DRAM）、2344 華邦電（利基型 DRAM 與 Flash）、8299 群聯（NAND 控制晶片與模組）｜pipeline 設定：`config/watchlist.yaml` 的 `industry_watch.memory`

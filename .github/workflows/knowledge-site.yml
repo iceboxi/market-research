@@ -45,7 +45,7 @@ jobs:
             --out output
           status=$?
           set -e
-          jq -r '"預測回顧：\(.status) issue=#\(.issue_number // "-") comment=\(.comment // "-") page=\(.page.status // "-") \(.error_type // "") \(.reason // "")"' \
+          jq -r '"預測回顧：\(.status) issue=#\(.issue_number // "-") comment=\(.comment // "-") page=\(.page.status // "-") dashboard=\(.dashboard.status // "-") \(.error_type // "") \(.reason // "")"' \
             output/prediction_review_receipt.json >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
       - name: Build knowledge site
@@ -69,6 +69,12 @@ jobs:
             echo "預測成績表頁面未更新：沒有產生或產生失敗，知識庫其他頁面照常部署（#183）" >> "$GITHUB_STEP_SUMMARY"
             rm -rf _site/knowledge
             uv run --no-sync python -m scripts.build_knowledge_site --src knowledge --out _site/knowledge
+          fi
+          # Published for the dashboard pages (#211); never written back to the repository.
+          if [ -f output/dashboard.json ]; then
+            cp output/dashboard.json _site/knowledge/dashboard.json
+          else
+            echo "dashboard.json 沒有產生，總覽資料未更新（#211）" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Upload knowledge site for Pages
