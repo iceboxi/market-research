@@ -1,7 +1,8 @@
 """Static pages for the `knowledge/` Markdown files, published next to the research site.
 
-Read-only presentation layer (#173). `knowledge/README.md` becomes `index.html`; every
-other `knowledge/<name>.md` becomes `<name>.html`. Rendering covers the Markdown subset
+Read-only presentation layer (#173, #211). `index.html` is the generated overview and
+`predictions.html` the generated predictions page; `knowledge/README.md` becomes `guide.html`
+and every other `knowledge/<name>.md` becomes `<name>.html`. Rendering covers the Markdown subset
 the knowledge base uses (headings, paragraphs, nested lists, pipe tables, fenced code,
 links, bold, strikethrough, inline code, `<br>` inside table cells). Any other text is
 escaped and shown as-is, so no input raises: a malformed file degrades its own page
@@ -13,16 +14,26 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import html
 from pathlib import Path
+import json
 import re
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from market_research.knowledge_dashboard import split_frontmatter
+import yaml
+
+from market_research.knowledge_dashboard import DashboardError, parse_dashboard, split_frontmatter
+from market_research.knowledge_views import overview_html, predictions_html, status_panel
 from market_research.research_site import CSS
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 DEFAULT_REPO_URL = "https://github.com/iceboxi/market-research"
 INDEX_SOURCE = "README.md"
+GUIDE_PAGE = "guide.html"
+LEDGER_SOURCE = "predictions.yaml"
+# h2 sections collapsed on topic and method pages: history, not the current state (#211).
+COLLAPSED_SECTIONS = ("數字快照", "證據紀錄", "更新紀錄", "應用紀錄")
+DATED_BULLET = re.compile(r"^- \*\*\d{4}-\d{2}-\d{2}")
+OPEN_DATED_BULLETS = 2
 
 KB_CSS = """
 .md{padding:8px 0 0}.md h1{font-size:24px;margin:22px 0 6px;line-height:1.3}
@@ -31,7 +42,60 @@ KB_CSS = """
 .md pre{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px;overflow-x:auto}
 .md pre code{white-space:pre;word-break:normal;font-size:13px}.md del{color:var(--muted)}
 .md td{min-width:72px}.md thead th{white-space:normal}
-.secnav a[aria-current=page]{color:var(--text);border-bottom-color:var(--accent)}
+.secnav{overflow:visible;flex-wrap:wrap}
+.secnav a[aria-current=page],.secnav summary[aria-current=page]{color:var(--text);border-bottom-color:var(--accent)}
+.secnav details,.pred details,details.older,details.fold,details.later{border:0;background:none;padding:0;margin:0;border-radius:0}
+.secnav details[open],.pred details[open],details.older[open],details.later[open]{padding-bottom:0}
+.secnav details{position:relative}.secnav summary{list-style:none;cursor:pointer;padding:8px 10px;color:var(--muted);
+font-size:14px;border-bottom:2px solid transparent;white-space:nowrap}.secnav summary::-webkit-details-marker{display:none}
+.secnav summary::after{content:" ▾"}.secnav .menu{position:absolute;right:0;z-index:30;min-width:240px;background:var(--surface);
+border:1px solid var(--line);border-radius:8px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.secnav .menu a{display:block;border:0;padding:7px 10px;border-radius:6px}.secnav .menu a:hover{background:var(--bg)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.md details.fold{margin:28px 0 0;border-top:1px solid var(--line);padding-top:14px}.md details.older>summary{padding:4px 0;font-weight:400}
+.md details.fold>summary{cursor:pointer;font-weight:700;font-size:18px}.md details.fold>summary .sub{font-weight:400}
+.md details.older{margin:8px 0}.md details.older>summary{cursor:pointer;color:var(--muted)}
+.grid{display:grid;gap:16px;margin:16px 0}.grid.two{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}
+.grid.ladder-grid{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+@media (max-width:760px){.grid.ladder-grid{grid-template-columns:1fr}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 18px;min-width:0}
+.md .panel h2,.panel h2{margin:0;padding:0;border:0;font-size:16px}.panel h3{font-size:13px;color:var(--muted);margin:14px 0 4px;
+font-weight:600}.panel-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px}
+.panel-head a{text-decoration:none}.asof,.more{font-size:12px;color:var(--muted)}.summary{margin:4px 0 10px}
+.statusbar{display:flex;flex-wrap:wrap;gap:12px 36px;align-items:flex-end;padding:18px 20px;margin:18px 0 0;background:var(--surface);
+border:1px solid var(--line);border-radius:10px}.stat .lbl{font-size:12px;color:var(--muted)}
+.stat .big{font-size:30px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}.stat .val{font-size:17px;font-weight:600}
+.dist{font-variant-numeric:tabular-nums;font-size:13px;margin-left:4px}.dist.up{color:var(--up)}.dist.down{color:var(--down)}
+.stat>.dist{font-size:15px;margin:0;font-weight:600}.sub{color:var(--muted);font-size:12px}
+.todo{margin:12px 0;padding:10px 14px;border:1px solid var(--warn);background:var(--warn-bg);border-radius:8px}
+.todo ul{margin:0;padding-left:18px}.todo.warn{color:var(--text)}
+.badge{display:inline-block;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;line-height:20px;
+border:1px solid var(--line);color:var(--muted);margin-right:6px;white-space:nowrap}
+.badge.active{color:var(--accent);border-color:var(--accent)}.badge.watch{color:var(--warn);border-color:var(--warn)}
+.badge.hit{color:var(--ok);border-color:var(--ok)}.badge.miss{color:var(--bad);border-color:var(--bad)}
+.badge.awaiting_review{color:var(--warn);border-color:var(--warn)}
+ul.rules{list-style:none;padding:0;margin:0}.rule{padding:8px 0;border-top:1px solid var(--line)}
+.rule .name{font-weight:600}.lvl{margin:2px 0 0 4px;font-variant-numeric:tabular-nums}
+.lvl .role{display:inline-block;min-width:34px;color:var(--muted);font-size:12px}.lvl .sub{margin-left:38px}
+.ladder td,.ladder th{padding:6px 10px}.ladder tr.now td{font-weight:700;background:var(--bg);border-top:2px solid var(--accent);
+border-bottom:2px solid var(--accent)}.ladder tr.rule .name{font-weight:600}.ladder .name{white-space:nowrap}
+.panel td{min-width:0}
+@media (max-width:520px){.ladder .atr,.panel .stance{display:none}.statusbar{gap:10px 24px}.stat .big{font-size:26px}
+.panel td,.panel th{padding:6px 6px}.panel td.num .dist{display:block;margin:0}.panel{padding:12px 12px}}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.good{color:var(--ok);font-weight:600}
+.pred{padding:10px 0;border-top:1px solid var(--line)}.panel h3+.pred{border-top:0}
+.pred-head{display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted)}.pred-head .prob{margin-left:auto}
+.pred .cond{font-weight:600;margin:2px 0}.pred .result{font-variant-numeric:tabular-nums}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}.chip{font-size:12px;padding:1px 8px;border:1px solid var(--line);
+border-radius:6px;background:var(--bg);font-variant-numeric:tabular-nums}
+.pred details{margin-top:4px}.pred summary,details.later>summary{cursor:pointer;color:var(--muted);font-size:12px;padding:4px 0;font-weight:400}
+details.later>summary{font-size:13px;font-weight:600;margin-top:12px}
+dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:8px 0;font-size:14px}dl.kv dt{color:var(--muted)}
+dl.kv dd{margin:0}.reason{font-size:14px;margin:8px 0}
+ul.recent{list-style:none;padding:0;margin:0}ul.recent li{padding:6px 0;border-top:1px solid var(--line)}
+ul.recent li:first-child{border-top:0}ul.recent .sub{margin-left:8px}
+.refs ul{display:flex;flex-wrap:wrap;gap:6px 22px;list-style:none;padding:0;margin:0}
+.md section>h2{margin-top:30px}
 """
 
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
@@ -63,7 +127,7 @@ class LinkMapper:
         path, _, frag = target.partition("#")
         suffix = f"#{frag}" if frag else ""
         if path in self.pages:
-            return ("index.html" if path == INDEX_SOURCE else path[:-3] + ".html") + suffix
+            return (GUIDE_PAGE if path == INDEX_SOURCE else path[:-3] + ".html") + suffix
         parts: list[str] = ["knowledge"]
         for part in path.split("/"):
             if part == "..":
@@ -145,12 +209,16 @@ def _list(lines: list[str], link: Callable[[str], str]) -> str:
     return "".join(out)
 
 
-def render_markdown(text: str, link: Callable[[str], str] = lambda t: t) -> tuple[str, str]:
-    """Return (html body, first H1 text). Never raises on malformed input."""
+def render_markdown(text: str, link: Callable[[str], str] = lambda t: t,
+                    used: dict[str, int] | None = None) -> tuple[str, str]:
+    """Return (html body, first H1 text). Never raises on malformed input.
+
+    `used` shares heading anchors across calls that render parts of one page.
+    """
     lines = text.replace("\r\n", "\n").split("\n")
     out: list[str] = []
     title = ""
-    used: dict[str, int] = {}
+    used = {} if used is None else used
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -201,12 +269,88 @@ def render_markdown(text: str, link: Callable[[str], str] = lambda t: t) -> tupl
     return "\n".join(out), title
 
 
-def _page(title: str, body: str, nav: str, source: str, repo_url: str, sha: str, generated: datetime,
-          source_url: str | None = None) -> str:
+def _blocks(lines: list[str]) -> list[list[str]]:
+    """Split a section into top-level blocks: a column-0 list item keeps its indented and blank lines;
+    other lines (paragraphs, tables) stay together until the next item."""
+    blocks: list[list[str]] = []
+    for line in lines:
+        if re.match(r"^[-*+] ", line) or not blocks:
+            blocks.append([line])
+        elif re.match(r"^[-*+] ", blocks[-1][0]) and line.strip() and not line.startswith((" ", "\t")):
+            blocks.append([line])
+        else:
+            blocks[-1].append(line)
+    return blocks
+
+
+def _decision_summary(lines: list[str], link, used) -> str:
+    """Keep the newest dated follow-ups open and fold the older ones (#211)."""
+    blocks = _blocks(lines)
+    dated = [i for i, block in enumerate(blocks) if DATED_BULLET.match(block[0])]
+    older = set(dated[OPEN_DATED_BULLETS:])
+    out, folded = [], []
+    for i, block in enumerate(blocks):
+        if i in older:
+            folded.append("\n".join(block))
+            continue
+        if folded:
+            body, _ = render_markdown("\n".join(folded), link, used)
+            out.append(f'<details class="older"><summary>之前的追蹤（{len(folded)} 則）</summary>{body}</details>')
+            folded = []
+        out.append(render_markdown("\n".join(block), link, used)[0])
+    if folded:
+        body, _ = render_markdown("\n".join(folded), link, used)
+        out.append(f'<details class="older"><summary>之前的追蹤（{len(folded)} 則）</summary>{body}</details>')
+    return "\n".join(out)
+
+
+def render_topic(text: str, link: Callable[[str], str], panel: str = "") -> tuple[str, str]:
+    """A topic or method page: the status panel after the title, history sections folded.
+
+    Folded: the h2 sections in COLLAPSED_SECTIONS, every 參考價位 section but the newest, and the
+    older dated follow-ups inside 決策摘要. Never raises; anchors stay unique across the parts.
+    """
+    lines = text.replace("\r\n", "\n").split("\n")
+    starts = [i for i, line in enumerate(lines) if line.startswith("## ")] + [len(lines)]
+    used: dict[str, int] = {}
+    head, title = render_markdown("\n".join(lines[:starts[0]]), link, used)
+    parts, seen_levels = [], False
+    for start, end in zip(starts, starts[1:]):
+        heading = lines[start][3:].strip()
+        rest = lines[start + 1:end]
+        if heading.startswith("決策摘要"):
+            hbody, _ = render_markdown(lines[start], link, used)
+            parts.append(hbody + _decision_summary(rest, link, used))
+            continue
+        old_levels = heading.startswith("參考價位") and seen_levels
+        seen_levels = seen_levels or heading.startswith("參考價位")
+        if heading.startswith(COLLAPSED_SECTIONS) or old_levels:
+            hbody, _ = render_markdown(lines[start], link, used)
+            anchor = re.search(r'id="([^"]*)"', hbody)
+            body, _ = render_markdown("\n".join(rest), link, used)
+            parts.append(f'<details class="fold" id="{anchor.group(1) if anchor else ""}"><summary>'
+                         f'{render_inline(heading, link)}</summary>{body}</details>')
+            continue
+        parts.append(render_markdown("\n".join(lines[start:end]), link, used)[0])
+    if panel:
+        close = head.find("</h1>")
+        head = head[:close + 5] + panel + head[close + 5:] if close >= 0 else panel + head
+    return head + "\n" + "\n".join(parts), title
+
+
+def _nav(main: list[tuple[str, str]], reference: list[tuple[str, str]], current: str) -> str:
+    def a(href, title):
+        return f'<a href="{_e(href)}" aria-current="{"page" if href == current else "false"}">{_e(title)}</a>'
+    in_reference = any(href == current for href, _ in reference)
+    menu = "".join(a(href, title) for href, title in reference)
+    return ("".join(a(href, title) for href, title in main)
+            + f'<details><summary aria-current="{"page" if in_reference else "false"}">參考</summary>'
+            f'<div class="menu">{menu}</div></details>')
+
+
+def _page(title: str, body: str, nav: str, source_html: str, sha: str, generated: datetime) -> str:
     stamp = generated.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M")
     commit = f"（commit <code>{_e(sha[:7])}</code>）" if sha else ""
-    src = source_url or f"{repo_url.rstrip('/')}/blob/main/knowledge/{source}"
-    label = source if source_url else f"knowledge/{source}"
     return f"""<!DOCTYPE html>
 <html lang="zh-Hant-TW">
 <head>
@@ -221,43 +365,97 @@ def _page(title: str, body: str, nav: str, source: str, repo_url: str, sha: str,
   <div class="topbar-inner">
     <div class="brand">Market Research<span>知識庫</span></div>
   </div>
-  <nav class="secnav" aria-label="知識庫檔案">{nav}</nav>
+  <nav class="secnav" aria-label="知識庫">{nav}</nav>
 </header>
 <div class="wrap">
   <main id="content" class="md" tabindex="-1">
 {body}
   </main>
-  <footer>來源：<a href="{_e(src)}">{_e(label)}</a>{commit}；頁面產生於 {stamp}（台北）。研究整理，不是投資建議。</footer>
+  <footer>來源：{source_html}{commit}；頁面產生於 {stamp}（台北）。研究整理，不是投資建議。</footer>
 </div>
 </body>
 </html>
 """
 
 
+def _ledger(src_dir: Path) -> dict[str, dict]:
+    """Ledger entries by id, unchecked: CI checks the ledger, the site only shows it."""
+    try:
+        data = yaml.safe_load((src_dir / LEDGER_SOURCE).read_text(encoding="utf-8")) or {}
+        return {e["id"]: e for e in data.get("predictions") or [] if isinstance(e, dict) and "id" in e}
+    except (OSError, yaml.YAMLError, AttributeError, TypeError):
+        return {}
+
+
+def load_dashboard_data(path: Path | None) -> dict | None:
+    """The review run's dashboard.json, or None when it is missing or unreadable (degraded pages)."""
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) and data.get("schema") == 1 else None
+
+
 def build_knowledge_site(src_dir: Path, out_dir: Path, *, repo_url: str = DEFAULT_REPO_URL,
                          sha: str = "", generated: datetime | None = None,
-                         extra: tuple = ()) -> list[Path]:
-    """Render every `src_dir/*.md` into `out_dir`; return the written paths (index first).
+                         data: dict | None = None) -> list[Path]:
+    """Write the overview, the predictions page and every `src_dir/*.md`; return the paths (index first).
 
-    `extra` adds generated pages as (Markdown path, source label, source URL); they join the
-    navigation after the knowledge files and their footer names their own source.
+    `data` is the review run's dashboard.json; without it the overview and predictions page show
+    only what the frontmatter and the ledger hold. Topic pages are the files with frontmatter.
     """
     generated = generated or datetime.now(timezone.utc)
-    sources = sorted(src_dir.glob("*.md"), key=lambda p: (p.name != INDEX_SOURCE, p.name))
-    pages = [(path, None, None) for path in sources] + [tuple(item) for item in extra]
-    link = LinkMapper({path.name for path, _, _ in pages}, repo_url=repo_url)
-    rendered = []
-    for path, label, url in pages:
-        _, text = split_frontmatter(path.read_text(encoding="utf-8"))
-        body, title = render_markdown(text, link)
-        rendered.append((path, link(path.name), body, title or path.stem, label, url))
+    sources = sorted(src_dir.glob("*.md"), key=lambda p: p.name)
+    link = LinkMapper({p.name for p in sources}, repo_url=repo_url)
+    texts = {p.name: p.read_text(encoding="utf-8") for p in sources}
+    dashboards = {}
+    for name, text in texts.items():
+        try:
+            dashboard = parse_dashboard(text, None, f"knowledge/{name}")
+        except DashboardError:  # CI rejects it; the page still renders without a panel
+            dashboard = None
+        if dashboard is not None:
+            dashboards[name] = dashboard
+    blob = f"{repo_url.rstrip('/')}/blob/main/knowledge/"
+    rendered = {}
+    for name, text in texts.items():
+        _, body_text = split_frontmatter(text)
+        if name == INDEX_SOURCE:
+            body, title = render_markdown(body_text, link)
+            title = "寫法"
+        else:
+            panel = status_panel(dashboards[name], data) if name in dashboards else ""
+            body, title = render_topic(body_text, link, panel)
+        rendered[name] = (link(name), body, title or Path(name).stem)
+    topics = [(rendered[n][0], rendered[n][2]) for n in sorted(dashboards)]
+    reference = [(rendered[n][0], rendered[n][2]) for n in sorted(rendered) if n not in dashboards and n != INDEX_SOURCE]
+    if INDEX_SOURCE in rendered:
+        reference.append((GUIDE_PAGE, "寫法"))
+    main = [("index.html", "總覽"), *topics, ("predictions.html", "預測")]
+    ledger = _ledger(src_dir)
+    run_url = (data or {}).get("run_url")
+    run_link = f'<a href="{_e(run_url)}">排程執行紀錄</a>' if run_url else "排程沒有產生判定資料"
+    generated_pages = [
+        ("index.html", "總覽", overview_html(dashboards, data, ledger,
+                                            {n: (rendered[n][0], rendered[n][2]) for n in dashboards}, reference),
+         f'主題檔的 frontmatter、<a href="{_e(blob + LEDGER_SOURCE)}">預測紀錄</a>、{run_link}'),
+        ("predictions.html", "預測", predictions_html(data, ledger, run_url),
+         f'<a href="{_e(blob + LEDGER_SOURCE)}">預測紀錄</a>、{run_link}'),
+    ]
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for path, href, body, title, label, url in rendered:
-        nav = "".join(f'<a href="{_e(h)}" aria-current="{"page" if h == href else "false"}">{_e(t)}</a>'
-                      for _, h, _, t, _, _ in rendered)
+    for href, title, body, source_html in generated_pages:
         target = out_dir / href
-        target.write_text(_page(title, body, nav, label or path.name, repo_url, sha, generated, url),
+        target.write_text(_page(title, body, _nav(main, reference, href), source_html, sha, generated),
+                          encoding="utf-8")
+        written.append(target)
+    for name in sorted(rendered):
+        href, body, title = rendered[name]
+        source_html = f'<a href="{_e(blob + name)}">knowledge/{_e(name)}</a>'
+        target = out_dir / href
+        target.write_text(_page(title, body, _nav(main, reference, href), source_html, sha, generated),
                           encoding="utf-8")
         written.append(target)
     return written

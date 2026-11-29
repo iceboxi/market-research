@@ -4,9 +4,9 @@ from datetime import date, datetime
 
 import pytest
 
-from market_research.knowledge_site import LinkMapper, render_markdown
+from market_research.knowledge_views import predictions_html
 from market_research.prediction_review import base_rate, edited_fields, evaluate, range_coverage
-from scripts.prediction_review import render_page, render_scorecard
+from scripts.prediction_review import dashboard_payload, render_scorecard
 from tests.test_prediction_review_results import UP_WEEK, at, bars, entry, run
 from tests.test_prediction_review_scorecard import START, history
 
@@ -139,10 +139,12 @@ def test_the_decision_cannot_change_after_first_seen():
 
 def test_the_page_lists_each_rule_under_its_reasoning():
     held = entry("P-20261117-37837", HELD_LOW, 10, decision=DECISION)
-    _, result, _, _ = run([held], at("2026-11-20"), {"TAIEX": bars(UP_WEEK[:5], lows=held_lows(38000.0))})
-    page = render_page(result["records"], [held], result["as_of"], "https://example.invalid/run/1")
-    assert ("### P-20261117-37837\n\nr\n\n- 對應規則：0050 停止加碼：收盤跌破 37,837\n- 命中時：停止加碼維持\n"
-            "- 未命中時：被迫賣出還有下一段，不提前分批\n") in page
-    body, _ = render_markdown(page, LinkMapper({"README.md", "predictions.md"}))
-    assert "<li>對應規則：0050 停止加碼：收盤跌破 37,837</li>" in body
-
+    frame = bars(UP_WEEK[:5], lows=held_lows(38000.0))
+    _, result, _, _ = run([held], at("2026-11-20"), {"TAIEX": frame})
+    data = dashboard_payload(result, at("2026-11-20"), lambda symbol, since: frame, {})
+    page = predictions_html(data, {held["id"]: held}, "https://example.invalid/run/1")
+    card = page[page.index('<article class="pred" id="P-20261117-37837">'):]
+    card = card[:card.index("</article>")]
+    assert ("<dt>規則</dt><dd>0050 停止加碼：收盤跌破 37,837</dd><dt>命中</dt><dd>停止加碼維持</dd>"
+            "<dt>未命中</dt><dd>被迫賣出還有下一段，不提前分批</dd>") in card
+    assert '<p class="reason">r</p>' in card

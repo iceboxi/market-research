@@ -197,34 +197,12 @@ def render_body(records, as_of, run_url, announced, removed=(), reminded_week=No
     return "\n".join(lines) + "\n"
 
 
-PAGE_NAME = "predictions.md"
 DASHBOARD_NAME = "dashboard.json"
 SNAPSHOT_DAYS = 60
 
 
-def _decision_lines(decision):
-    return [f"- 對應規則：{_line(decision['rule'])}", f"- 命中時：{_line(decision['if_hit'])}",
-            f"- 未命中時：{_line(decision['if_miss'])}"]
-
-
 def _line(text):
     return " ".join(str(text).split())
-
-
-def render_page(records, entries, as_of, run_url, removed=()):
-    """The knowledge-site scorecard page: same tables as the Issue body, plus each reason."""
-    ledger_url = f"{REPO_URL}/blob/main/{LEDGER.as_posix()}"
-    lines = ["# 預測成績表", "",
-             f"**{DISCLAIMER}。** 資料日期：{as_of}（[執行紀錄]({run_url})）。每日 TW 排程判定"
-             f"[預測紀錄]({ledger_url})裡到期的預測，寫法見[知識庫 README](README.md#預測紀錄)。", "",
-             *render_scorecard(records), "", "## 預測", "", *render_table(records), *render_deleted(removed)]
-    if entries:
-        lines += ["", "## 理由", ""]
-        for entry in entries:
-            lines += [f"### {entry['id']}", "", _line(entry.get("reasoning") or "") or "—", ""]
-            if entry.get("decision"):
-                lines += [*_decision_lines(entry["decision"]), ""]
-    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def dashboard_payload(result, now, bars_fn, dashboards, closed_sessions=(), run_url=None):
@@ -240,7 +218,7 @@ def dashboard_payload(result, now, bars_fn, dashboards, closed_sessions=(), run_
     attach_distances(records, public, frames)
     return {"schema": 1, "as_of": result["as_of"], "generated_at": now.isoformat(), "run_url": run_url,
             "snapshot": public, "records": records, "scorecard": scorecard(records),
-            "range_coverage": range_coverage(records),
+            "range_coverage": range_coverage(records), "deleted": list(result.get("deleted") or []),
             "weekly_reminder": weekly_reminder(records, now, closed_sessions)}
 
 
@@ -391,14 +369,7 @@ def main():
                           run_id=args.run_id, run_url=args.run_url,
                           bars_fn=bars_fn, closed_sessions=closed, history_fn=bars_fn)
             result["history_warnings"] = warnings
-            try:  # the page is extra: a failure is reported, never fails the Issue sync
-                page = render_page(result["records"], entries, result["as_of"], args.run_url,
-                                   deleted(entries, history))
-                (args.out / PAGE_NAME).write_text(page, encoding="utf-8")
-                result["page"] = {"status": "written", "path": str(args.out / PAGE_NAME)}
-            except Exception as error:
-                result["page"] = {"status": "failed", "error_type": type(error).__name__, "reason": str(error)}
-            try:  # the dashboard data is extra too: a failure is reported, never fails the Issue sync
+            try:  # the dashboard data is extra: a failure is reported, never fails the Issue sync
                 dashboards = load_dashboards(ROOT / "knowledge", supported_symbols(args.config_dir))
                 payload = dashboard_payload(result, now, bars_fn, dashboards, closed, args.run_url)
                 (args.out / DASHBOARD_NAME).write_text(

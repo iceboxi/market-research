@@ -45,7 +45,7 @@ jobs:
             --out output
           status=$?
           set -e
-          jq -r '"預測回顧：\(.status) issue=#\(.issue_number // "-") comment=\(.comment // "-") page=\(.page.status // "-") dashboard=\(.dashboard.status // "-") \(.error_type // "") \(.reason // "")"' \
+          jq -r '"預測回顧：\(.status) issue=#\(.issue_number // "-") comment=\(.comment // "-") dashboard=\(.dashboard.status // "-") \(.error_type // "") \(.reason // "")"' \
             output/prediction_review_receipt.json >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
       - name: Build knowledge site
@@ -60,16 +60,9 @@ jobs:
           <title>Market Research 知識庫</title>
           <a href="knowledge/">知識庫</a>
           HTML
-          scorecard=output/predictions.md
-          if [ -f "$scorecard" ] && uv run --no-sync python -m scripts.build_knowledge_site --src knowledge \
-              --out _site/knowledge --extra "$scorecard" --extra-label "預測紀錄的每日判定（執行紀錄）" \
-              --extra-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; then
-            :
-          else
-            echo "預測成績表頁面未更新：沒有產生或產生失敗，知識庫其他頁面照常部署（#183）" >> "$GITHUB_STEP_SUMMARY"
-            rm -rf _site/knowledge
-            uv run --no-sync python -m scripts.build_knowledge_site --src knowledge --out _site/knowledge
-          fi
+          # dashboard.json is optional: without it the overview and predictions page degrade (#211).
+          uv run --no-sync python -m scripts.build_knowledge_site --src knowledge \
+            --out _site/knowledge --dashboard output/dashboard.json
           # Published for the dashboard pages (#211); never written back to the repository.
           if [ -f output/dashboard.json ]; then
             cp output/dashboard.json _site/knowledge/dashboard.json
