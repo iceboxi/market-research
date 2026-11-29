@@ -37,6 +37,18 @@
 
 方法檔（`method-*.md`）記錄值得學習的分析方法，不追蹤標的。段落是：來源、框架、各層指標、回測核對、失效條件、應用紀錄、用法、待確認、更新紀錄。市場數字仍寫在大盤或產業檔，方法檔只連過去。方法檔怎麼用進判斷，見「用法」的[方法檢查](#方法檢查)。
 
+## 現況（frontmatter）
+
+主題檔（[market-tw.md](market-tw.md)、[memory.md](memory.md)）開頭的 YAML `dashboard:` 是網頁總覽的資料來源，也是「現況」唯一的位置（#211）。
+
+- 每次追蹤或深度更新，先覆寫 frontmatter，再在決策摘要新增日期條目。決策摘要是歷史，不再另外維護「現行規則表」。
+- `as_of` 是判斷日，不是行情日；網頁的行情日由排程抓官方日線。
+- `summary`：一到兩句，現在的判斷。
+- `rules`：`name`、`state`（`active` 生效、`inactive` 未生效、`watch` 觀察），價位規則再寫 `symbol`、`line`、`line_label`、`release`、`release_label`；其他寫 `note`。
+- `watch`：個股的 `symbol`、`name`、`stance`（例如觀望），有價位就寫 `level`、`level_label`。
+- 隨 ATR 變的價位寫當天的值，label 寫明是哪一天的 ATR，和預測裡固定的價位分開寫。
+- `symbol` 用 `config/watchlist.yaml` 的寫法（`TAIEX`、`2408.TW`、`8299.TWO`）。格式由 `tests/test_knowledge_dashboard.py` 在 PR 時檢查，錯誤訊息會寫出怎麼改。
+
 ## 證據寫法
 
 ```text

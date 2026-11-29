@@ -17,6 +17,7 @@ import re
 from typing import Callable
 from zoneinfo import ZoneInfo
 
+from market_research.knowledge_dashboard import split_frontmatter
 from market_research.research_site import CSS
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -247,7 +248,8 @@ def build_knowledge_site(src_dir: Path, out_dir: Path, *, repo_url: str = DEFAUL
     link = LinkMapper({path.name for path, _, _ in pages}, repo_url=repo_url)
     rendered = []
     for path, label, url in pages:
-        body, title = render_markdown(path.read_text(encoding="utf-8"), link)
+        _, text = split_frontmatter(path.read_text(encoding="utf-8"))
+        body, title = render_markdown(text, link)
         rendered.append((path, link(path.name), body, title or path.stem, label, url))
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []

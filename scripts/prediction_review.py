@@ -7,7 +7,7 @@ The body keeps the statuses already announced in a hidden marker. Only the main 
 dispatch may write; nothing is written back to the repository.
 """
 import argparse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -17,11 +17,12 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from market_research.knowledge_dashboard import dashboard_symbols, load_dashboards
 from market_research.market_data import load_daily_bars
 from market_research.prediction_ledger import load_ledger, supported_symbols
 from market_research.prediction_review import (
-    STATUS_LABELS, TRIGGER_LABELS, base_rate, base_rate_since, deleted, evaluate, range_coverage, result_text,
-    scorecard, weekly_reminder,
+    INDEX_SYMBOL, STATUS_LABELS, TRIGGER_LABELS, attach_distances, base_rate, base_rate_since, deleted, evaluate,
+    range_coverage, result_text, scorecard, snapshot, weekly_reminder,
 )
 from market_research.twse import LOOKBACK_MONTHS
 from scripts.research_github import GitHubResearchSink
@@ -197,6 +198,8 @@ def render_body(records, as_of, run_url, announced, removed=(), reminded_week=No
 
 
 PAGE_NAME = "predictions.md"
+DASHBOARD_NAME = "dashboard.json"
+SNAPSHOT_DAYS = 60
 
 
 def _decision_lines(decision):
@@ -222,6 +225,23 @@ def render_page(records, entries, as_of, run_url, removed=()):
             if entry.get("decision"):
                 lines += [*_decision_lines(entry["decision"]), ""]
     return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def dashboard_payload(result, now, bars_fn, dashboards, closed_sessions=(), run_url=None):
+    """The knowledge site's dashboard data (#211): review records plus a latest-close snapshot.
+
+    Symbols are the index, the topic frontmatter's and the pending price predictions'.
+    """
+    records = result["records"]
+    symbols = {INDEX_SYMBOL} | dashboard_symbols(dashboards) | {
+        r["claim"]["symbol"] for r in records if r["status"] == "pending" and r["claim"]["kind"] != "manual"}
+    since = now.astimezone(TAIPEI).date() - timedelta(days=SNAPSHOT_DAYS)
+    public, frames = snapshot(symbols, bars_fn, since)
+    attach_distances(records, public, frames)
+    return {"schema": 1, "as_of": result["as_of"], "generated_at": now.isoformat(), "run_url": run_url,
+            "snapshot": public, "records": records, "scorecard": scorecard(records),
+            "range_coverage": range_coverage(records),
+            "weekly_reminder": weekly_reminder(records, now, closed_sessions)}
 
 
 def parse_state(body):
@@ -366,10 +386,10 @@ def main():
             history, warnings = ledger_history()
             provider = RoutedDailyProvider()
             closed = provider.unscheduled_closures("tw", now)
+            bars_fn = bars_loader(provider, now, closed)
             result = sync(GitHubResearchSink(args.repo), entries, history, now,
                           run_id=args.run_id, run_url=args.run_url,
-                          bars_fn=bars_loader(provider, now, closed), closed_sessions=closed,
-                          history_fn=bars_loader(provider, now, closed))
+                          bars_fn=bars_fn, closed_sessions=closed, history_fn=bars_fn)
             result["history_warnings"] = warnings
             try:  # the page is extra: a failure is reported, never fails the Issue sync
                 page = render_page(result["records"], entries, result["as_of"], args.run_url,
@@ -378,6 +398,16 @@ def main():
                 result["page"] = {"status": "written", "path": str(args.out / PAGE_NAME)}
             except Exception as error:
                 result["page"] = {"status": "failed", "error_type": type(error).__name__, "reason": str(error)}
+            try:  # the dashboard data is extra too: a failure is reported, never fails the Issue sync
+                dashboards = load_dashboards(ROOT / "knowledge", supported_symbols(args.config_dir))
+                payload = dashboard_payload(result, now, bars_fn, dashboards, closed, args.run_url)
+                (args.out / DASHBOARD_NAME).write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                result["dashboard"] = {"status": "written", "path": str(args.out / DASHBOARD_NAME),
+                                       "snapshot": {s: v["status"] for s, v in payload["snapshot"].items()}}
+            except Exception as error:
+                result["dashboard"] = {"status": "failed", "error_type": type(error).__name__,
+                                       "reason": str(error)}
         except Exception as error:  # reported in the receipt and the step summary, then the step fails
             result, failed = {"status": "failed", "error_type": type(error).__name__,
                               "reason": str(error)}, True
