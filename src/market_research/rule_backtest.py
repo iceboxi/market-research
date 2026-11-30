@@ -70,14 +70,18 @@ def rolling_low_support(low, window: int) -> np.ndarray:
     return lows.shift(1).rolling(window, min_periods=window).min().to_numpy()
 
 
-def stop_states(close, support, atr_values, k: float):
-    """Stopped after each close, and the line frozen when the stop began (NaN while not stopped)."""
+def stop_states(close, support, atr_values, k: float, first: int = 0):
+    """Stopped after each close from session `first` on, and the line frozen when the stop began.
+
+    Before `first` nothing is stopped: the rule is adopted on that session, so a stop from
+    earlier history does not carry in.
+    """
     close = np.asarray(close, dtype=float)
     stopped = np.zeros(len(close), dtype=bool)
     frozen = np.full(len(close), np.nan)
     active, line = False, math.nan
     for t, price in enumerate(close):
-        if np.isfinite(price):
+        if t >= first and np.isfinite(price):
             if not active and np.isfinite(support[t]) and price < support[t]:
                 active, line = True, float(support[t])
             elif active and np.isfinite(atr_values[t]) and price > line + k * atr_values[t]:
@@ -277,9 +281,12 @@ def load_inputs(data_dir: Path) -> Inputs:
     return Inputs(taiex, etf, cash, splits, atr(taiex["high"], taiex["low"], taiex["close"]))
 
 
-def signal(inputs: Inputs, support: np.ndarray, k: float):
-    stopped, frozen = stop_states(inputs.taiex["close"].to_numpy(), support, inputs.atr, k)
-    return list(inputs.taiex["date"]), stopped, frozen
+def signal(inputs: Inputs, support: np.ndarray, k: float, adopted: str | None = START):
+    """Stop states with the rule adopted at the last close before `adopted` (None: data start)."""
+    dates = list(inputs.taiex["date"])
+    first = max(bisect_left(dates, adopted) - 1, 0) if adopted else 0
+    stopped, frozen = stop_states(inputs.taiex["close"].to_numpy(), support, inputs.atr, k, first)
+    return dates, stopped, frozen
 
 
 def run(inputs: Inputs, variant: str, sig=None, start: str = START, end: str | None = None) -> Metrics:
@@ -335,6 +342,19 @@ def stop_episodes(dates, stopped, since: str) -> list[tuple[str, str | None, int
     return episodes
 
 
+def grid(inputs: Inputs, supports: dict, plain: Metrics, adopted: str | None = START):
+    """Pass mark per (N, k) cell for V1, and the table rows showing XIRR／MDD."""
+    cells, rows = {}, []
+    for n in GRID_WINDOWS:
+        marks = []
+        for k in GRID_K:
+            rule = run(inputs, "lump_on_release", signal(inputs, supports[n], k, adopted))
+            cells[(n, k)] = cell_passes(rule, plain)
+            marks.append(f"{_pct(rule.xirr)}／{_pct(rule.mdd)} {'過' if cells[(n, k)] else '不過'}")
+        rows.append(f"| N = {n} | " + " | ".join(marks) + " |")
+    return cells, rows
+
+
 def render_report(inputs: Inputs) -> str:
     """The generated block of knowledge/backtest-rules.md; a test recomputes it from knowledge/data."""
     taiex = inputs.taiex
@@ -342,15 +362,7 @@ def render_report(inputs: Inputs) -> str:
     supports = {n: swing_low_support(low, close, n) for n in GRID_WINDOWS}
     end = inputs.etf["date"].max()
     plain = run(inputs, "plain")
-
-    cells, grid_rows = {}, []
-    for n in GRID_WINDOWS:
-        marks = []
-        for k in GRID_K:
-            rule = run(inputs, "lump_on_release", signal(inputs, supports[n], k))
-            cells[(n, k)] = cell_passes(rule, plain)
-            marks.append(f"{_pct(rule.xirr)}／{_pct(rule.mdd)} {'過' if cells[(n, k)] else '不過'}")
-        grid_rows.append(f"| N = {n} | " + " | ".join(marks) + " |")
+    cells, grid_rows = grid(inputs, supports, plain)
     passed = sum(cells.values())
 
     main_sig = signal(inputs, supports[MAIN_WINDOW], MAIN_K)
@@ -394,7 +406,15 @@ def render_report(inputs: Inputs) -> str:
     lines += ["", "### 附錄：分段（主版 V1，各段重新開始定期定額）", "", METRIC_HEADER]
     for label, start, stop in (("2005–2015", "2005-01-01", "2015-12-31"), ("2016–2026", "2016-01-01", end)):
         lines.append(_row(f"{label} 單純定期定額", run(inputs, "plain", start=start, end=stop)))
-        lines.append(_row(f"{label} V1", run(inputs, "lump_on_release", main_sig, start=start, end=stop)))
+        sig = signal(inputs, supports[MAIN_WINDOW], MAIN_K, start)
+        lines.append(_row(f"{label} V1", run(inputs, "lump_on_release", sig, start=start, end=stop)))
+    carried_cells, carried_rows = grid(inputs, supports, plain, adopted=None)
+    carried = run(inputs, "lump_on_release", signal(inputs, supports[MAIN_WINDOW], MAIN_K, None))
+    lines += ["", f"### 附錄：狀態從資料起點（{taiex['date'].iloc[0][:4]}）延續", "",
+              f"不在 {START[:4]} 年重設狀態時，9 格中 {sum(carried_cells.values())} 格過關。"
+              "主版在回測開始時已經停止加碼：", "",
+              "| 轉折低點 N | k = 0 | k = 0.5 | k = 1 |", "| --- | --- | --- | --- |", *carried_rows, "",
+              METRIC_HEADER, _row("主版 V1（狀態延續）", carried)]
     episodes = stop_episodes(main_sig[0], main_sig[1], START)
     long_ones = [e for e in episodes if e[2] > 180]
     lines += ["", "### 附錄：主版的停止期間", "",

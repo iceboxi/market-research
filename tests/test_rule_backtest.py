@@ -95,6 +95,13 @@ def test_line_stays_frozen_when_a_lower_support_appears():
     assert line[4] == 100
 
 
+def test_nothing_is_stopped_before_the_rule_is_adopted():
+    close = [99, 98, 99, 97]
+    stopped, line = stop_states(close, [100] * 4, [5.0] * 4, k=1.0, first=2)
+    assert stopped.tolist() == [False, False, True, True]
+    assert np.isnan(line[:2]).all() and line[2] == 100
+
+
 def test_missing_atr_never_releases_a_stop():
     stopped, _ = stop_states([101, 99, 120], [100] * 3, [5.0, 5.0, NAN], k=1.0)
     assert stopped.tolist() == [False, True, True]
