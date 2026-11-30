@@ -7,7 +7,7 @@ locked price defers an order instead of filling it at zero.
 from __future__ import annotations
 
 import math
-from bisect import bisect_left, insort
+from bisect import bisect_left, bisect_right, insort
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -94,13 +94,15 @@ def limit_pct(day: str) -> float:
     return 10.0 if day >= LIMIT_10PCT_FROM else 7.0
 
 
-def fillable(open_, high, low, close, prev_close_adjusted, day: str) -> bool:
-    """False when there is no open price or the session is a one-price limit-up lock."""
+def fillable(open_, high, low, close, prev_close_adjusted, day: str, side: str = "buy") -> bool:
+    """False without an open price, or on a one-price lock against the order (limit-up for a buy)."""
     if not (np.isfinite(open_) and open_ > 0):
         return False
     one_price = open_ == high == low == close
     if one_price and np.isfinite(prev_close_adjusted) and prev_close_adjusted > 0:
-        return close / prev_close_adjusted - 1 < (limit_pct(day) - 0.5) / 100
+        change = close / prev_close_adjusted - 1
+        threshold = (limit_pct(day) - 0.5) / 100
+        return change < threshold if side == "buy" else change > -threshold
     return True
 
 
@@ -133,13 +135,20 @@ def simulate(etf: pd.DataFrame, cash_dividends: dict, split_ratios: dict, varian
 
     sim = Simulation()
     shares = free = parked = order = 0.0
-    month, was_stopped, prev_close = None, False, math.nan
+    month, was_stopped, prev_close, last_bar = None, False, math.nan, None
+    action_days = sorted(set(cash_dividends) | set(split_ratios))
     in_period = (etf["date"] >= start) & (etf["date"] <= (end or etf["date"].max()))
     rows = etf[in_period]
     for day, o, h, l, c in rows[["date", "open", "high", "low", "close"]].itertuples(index=False):
-        ratio = split_ratios.get(day, 1.0)
-        free += shares * cash_dividends.get(day, 0.0)
+        # An action dated on a day without a bar takes effect on the next bar.
+        after = bisect_left(action_days, day) if last_bar is None else bisect_right(action_days, last_bar)
+        dividend, ratio = 0.0, 1.0
+        for a in action_days[after:bisect_right(action_days, day)]:
+            dividend += ratio * cash_dividends.get(a, 0.0)
+            ratio *= split_ratios.get(a, 1.0)
+        free += shares * dividend
         shares *= ratio
+        last_bar = day
         is_stopped = prior_stopped(day) if uses_signal else False
 
         flow = 0.0
@@ -165,7 +174,7 @@ def simulate(etf: pd.DataFrame, cash_dividends: dict, split_ratios: dict, varian
             order, free, parked = order + free + parked, 0.0, 0.0
         was_stopped = is_stopped
 
-        if order > 0 and fillable(o, h, l, c, prev_close / ratio, day):
+        if order > 0 and fillable(o, h, l, c, (prev_close - dividend) / ratio, day):
             shares += order / (o * (1 + BUY_FEE))
             order = 0.0
             sim.buys += 1

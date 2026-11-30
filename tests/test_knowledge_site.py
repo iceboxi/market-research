@@ -100,3 +100,12 @@ def test_build_writes_the_overview_first_and_moves_readme_to_the_guide(tmp_path:
     assert 'href="../"' not in page  # #206: the report home is retired; Pages root redirects here
     assert "commit <code>abcdef1</code>" in page and "2026-11-06 09:00（台北）" in page
     assert "<title>記憶體 — 知識庫</title>" in page and "三檔觀望" in page
+
+
+def test_whole_line_html_comments_are_hidden():
+    body, _ = render_markdown("before\n<!-- block:begin -->\n| a |\n| --- |\n| 1 |\n<!-- block:end -->\nafter <!-- kept -->")
+    assert "block:begin" not in body and "block:end" not in body
+    assert "<table>" in body and "<p>before</p>" in body
+    assert "&lt;!-- kept --&gt;" in body
+    two, _ = render_markdown("<!-- a --> visible <!-- b -->")
+    assert "visible" in two
