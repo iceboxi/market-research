@@ -190,6 +190,8 @@ def month_ends(sessions: list, last_session: date) -> list:
 # ---------------------------------------------------------------- positions and simulation
 
 def next_target(policy: str, label: str | None, holding: bool) -> bool:
+    if policy == "buy_hold":
+        return True
     if label is None:
         return holding
     if policy == "three_state":
@@ -198,8 +200,6 @@ def next_target(policy: str, label: str | None, holding: bool) -> bool:
         return label == BUY
     if policy == "avoid_flat":
         return label != AVOID
-    if policy == "buy_hold":
-        return True
     raise ValueError(f"unknown policy {policy}")
 
 

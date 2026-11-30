@@ -171,6 +171,13 @@ def test_three_state_policy(label, holding, expected):
     assert next_target("three_state", label, holding) is expected
 
 
+@pytest.mark.parametrize("label", [None, AVOID, WATCH])
+@pytest.mark.parametrize("holding", [False, True])
+def test_buy_hold_always_targets_a_position(label, holding):
+    # A first buy deferred by a limit-up lock must survive a following not_evaluated month.
+    assert next_target("buy_hold", label, holding) is True
+
+
 def test_buy_is_filled_at_the_next_open():
     s = stock([(D(2020, 1, 31), 10, 10), (D(2020, 2, 3), 12, 13)])
     sleeve = simulate_stock(s, [D(2020, 1, 31), D(2020, 2, 3)], {D(2020, 1, 31): j(BUY)}, "three_state")

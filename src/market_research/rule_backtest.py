@@ -142,10 +142,11 @@ def simulate(etf: pd.DataFrame, cash_dividends: dict, split_ratios: dict, varian
     for day, o, h, l, c in rows[["date", "open", "high", "low", "close"]].itertuples(index=False):
         # An action dated on a day without a bar takes effect on the next bar.
         after = bisect_left(action_days, day) if last_bar is None else bisect_right(action_days, last_bar)
-        ratio = 1.0
+        dividend, ratio = 0.0, 1.0
         for a in action_days[after:bisect_right(action_days, day)]:
-            free += shares * ratio * cash_dividends.get(a, 0.0)
+            dividend += ratio * cash_dividends.get(a, 0.0)
             ratio *= split_ratios.get(a, 1.0)
+        free += shares * dividend
         shares *= ratio
         last_bar = day
         is_stopped = prior_stopped(day) if uses_signal else False
@@ -173,7 +174,7 @@ def simulate(etf: pd.DataFrame, cash_dividends: dict, split_ratios: dict, varian
             order, free, parked = order + free + parked, 0.0, 0.0
         was_stopped = is_stopped
 
-        if order > 0 and fillable(o, h, l, c, prev_close / ratio, day):
+        if order > 0 and fillable(o, h, l, c, (prev_close - dividend) / ratio, day):
             shares += order / (o * (1 + BUY_FEE))
             order = 0.0
             sim.buys += 1

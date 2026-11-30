@@ -188,6 +188,14 @@ def test_one_price_split_day_is_judged_on_the_adjusted_previous_close():
     assert sim.value[-1] == pytest.approx((shares_for(C, 100) * 4 + shares_for(C, 28)) * 28)
 
 
+def test_one_price_ex_dividend_day_is_judged_on_the_dividend_adjusted_previous_close():
+    # Unadjusted, 9.9 looks like -1% from 10; against the 9.0 ex-dividend reference it is +10%, a lock.
+    frame = etf([("2020-01-31", 10, 10), ("2020-02-03", 9.9, 9.9, 9.9, 9.9), ("2020-02-04", 10, 10)])
+    sim = simulate(frame, {"2020-02-03": 1.0}, {}, "plain", start="2020-01-01")
+    held = shares_for(C, 10)
+    assert sim.value[-1] == pytest.approx((held + shares_for(C + held, 10)) * 10)
+
+
 def test_cash_dividend_is_paid_on_the_ex_date_and_reinvested_next_month():
     frame = etf([("2020-01-02", 10, 10), ("2020-01-10", 9, 9), ("2020-02-03", 9, 9)])
     sim = simulate(frame, {"2020-01-10": 1.0}, {}, "plain", start="2020-01-01")
