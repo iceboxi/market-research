@@ -1,7 +1,7 @@
 """Fetch the historical research dataset kept under knowledge/data (one-off, not scheduled).
 
 Usage:
-    python3 -I fetch_history.py <out_dir> [--end YYYY-MM-DD] [--only market,stocks,limits,macro]
+    python3 -I fetch_history.py <out_dir> [--end YYYY-MM-DD] [--only market,stocks,etfs,limits,macro]
 
 Sources are free and need no key: FinMind v4 API (anonymous), TWSE rwd JSON and FRED
 fredgraph CSV. US indices come from a separate yfinance step (see README). Stdlib only.
@@ -240,6 +240,37 @@ def stocks(out, end):
               sorted([r["revenue_year"], r["revenue_month"], r["revenue"]] for r in rev))
 
 
+# ---------------------------------------------------------------- ETFs
+
+# 00631L is left out: its 20% daily limit would trip total_return_index's 10% restart check.
+ETFS = ["0050"]
+
+
+def etfs(out, end):
+    print("etfs")
+    for sid in ETFS:
+        print(" ", sid)
+        px = [r for r in finmind("TaiwanStockPrice", sid, "2003-01-01", end) if r["close"] > 0]
+        divs = finmind("TaiwanStockDividend", sid, "2003-01-01", end)
+        splits = finmind("TaiwanStockSplitPrice", sid, "2003-01-01", end)
+        # A split is a share-count change at a reference price, the same shape as a reduction.
+        as_reductions = [{"date": r["date"], "PostReductionReferencePrice": r["after_price"],
+                          "ClosingPriceonTheLastTradingDay": r["before_price"]} for r in splits]
+        tri, _ = total_return_index(px, divs, as_reductions)
+        write(f"{out}/etfs/{sid}_daily.csv",
+              ["date", "open", "high", "low", "close", "volume_shares", "trading_money", "total_return_index"],
+              [[r["date"], r["open"], r["max"], r["min"], r["close"], r["Trading_Volume"], r["Trading_money"],
+                fmt(tri.get(r["date"]), 6)] for r in px])
+        cash = {}
+        for r in divs:
+            if r.get("CashExDividendTradingDate"):
+                d = r["CashExDividendTradingDate"]
+                cash[d] = cash.get(d, 0) + (r["CashEarningsDistribution"] or 0) + (r["CashStatutorySurplus"] or 0)
+        split_ratio = {r["date"]: r["before_price"] / r["after_price"] for r in splits}
+        write(f"{out}/etfs/{sid}_actions.csv", ["date", "cash_dividend", "split_ratio"],
+              [[d, fmt(cash.get(d)), fmt(split_ratio.get(d), 6)] for d in sorted(set(cash) | set(split_ratio))])
+
+
 # ---------------------------------------------------------------- limit-down structure
 
 def read_taiex(out):
@@ -413,9 +444,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--end", default=date.today().isoformat())
-    ap.add_argument("--only", default="market,stocks,limits,macro")
+    ap.add_argument("--only", default="market,stocks,etfs,limits,macro")
     a = ap.parse_args()
-    steps = {"market": market, "stocks": stocks, "limits": limits, "macro": macro}
+    steps = {"market": market, "stocks": stocks, "etfs": etfs, "limits": limits, "macro": macro}
     for name in a.only.split(","):
         steps[name](a.out, a.end)
 
