@@ -4,8 +4,8 @@ Read-only presentation layer (#173, #211). `index.html` is the generated overvie
 `predictions.html` the generated predictions page; `knowledge/README.md` becomes `guide.html`
 and every other `knowledge/<name>.md` becomes `<name>.html`. Rendering covers the Markdown subset
 the knowledge base uses (headings, paragraphs, nested lists, pipe tables, fenced code,
-links, bold, strikethrough, inline code, `<br>` inside table cells). Any other text is
-escaped and shown as-is, so no input raises: a malformed file degrades its own page
+links, bold, strikethrough, inline code, `<br>` inside table cells); a line that is only an
+HTML comment is dropped, as GitHub hides it. Any other text is escaped and shown as-is, so no input raises: a malformed file degrades its own page
 instead of blocking the daily Pages deploy.
 """
 
@@ -101,6 +101,7 @@ ul.recent li:first-child{border-top:0}ul.recent .sub{margin-left:8px}
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 _LIST_ITEM = re.compile(r"^( *)([-*+]|\d+[.)])\s+(.*)$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_COMMENT = re.compile(r"^\s*<!--.*-->\s*$")
 _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 
 
@@ -222,7 +223,7 @@ def render_markdown(text: str, link: Callable[[str], str] = lambda t: t,
     i = 0
     while i < len(lines):
         line = lines[i]
-        if not line.strip():
+        if not line.strip() or _COMMENT.match(line):
             i += 1
             continue
         if line.lstrip().startswith("```"):
@@ -261,7 +262,7 @@ def render_markdown(text: str, link: Callable[[str], str] = lambda t: t,
             continue
         j = i + 1
         while j < len(lines) and lines[j].strip() and not (
-                _HEADING.match(lines[j]) or _LIST_ITEM.match(lines[j])
+                _HEADING.match(lines[j]) or _LIST_ITEM.match(lines[j]) or _COMMENT.match(lines[j])
                 or lines[j].lstrip().startswith(("```", "|"))):
             j += 1
         out.append("<p>" + "\n".join(render_inline(x.strip(), link) for x in lines[i:j]) + "</p>")
