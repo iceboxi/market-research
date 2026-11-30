@@ -94,13 +94,15 @@ def limit_pct(day: str) -> float:
     return 10.0 if day >= LIMIT_10PCT_FROM else 7.0
 
 
-def fillable(open_, high, low, close, prev_close_adjusted, day: str) -> bool:
-    """False when there is no open price or the session is a one-price limit-up lock."""
+def fillable(open_, high, low, close, prev_close_adjusted, day: str, side: str = "buy") -> bool:
+    """False without an open price, or on a one-price lock against the order (limit-up for a buy)."""
     if not (np.isfinite(open_) and open_ > 0):
         return False
     one_price = open_ == high == low == close
     if one_price and np.isfinite(prev_close_adjusted) and prev_close_adjusted > 0:
-        return close / prev_close_adjusted - 1 < (limit_pct(day) - 0.5) / 100
+        change = close / prev_close_adjusted - 1
+        threshold = (limit_pct(day) - 0.5) / 100
+        return change < threshold if side == "buy" else change > -threshold
     return True
 
 
