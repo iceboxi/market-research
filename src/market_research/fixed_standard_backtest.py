@@ -7,7 +7,8 @@ yields not_evaluated, which keeps the position instead of guessing.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from bisect import bisect_right
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -207,6 +208,7 @@ class Sleeve:
     dates: list
     values: list
     exposure: list
+    trades: list = field(default_factory=list)   # (date, 買進 or 賣出, open price)
     sells: int = 0
     buys: int = 0
     not_evaluated: int = 0
@@ -217,13 +219,21 @@ def simulate_stock(stock: Stock, sessions: list, judgments: dict, policy: str,
                    start_held: bool = False, slippage: float = 0.0) -> Sleeve:
     """One stock from sessions[0] (the first evaluation day) with 1.0 in cash at its close."""
     bars = stock.daily
+    action_days = sorted(set(stock.cash_dividends) | set(stock.share_factors))
     shares, cash, target, reinvest = 0.0, 1.0, False, False
     last_close = prev_close = math.nan
+    last_bar = None
     sleeve = Sleeve([], [], [])
     for n, d in enumerate(sessions):
         if d in bars.index:
             o, h, l, c = (float(bars.at[d, k]) for k in ("open", "high", "low", "close"))
-            dividend, factor = stock.cash_dividends.get(d, 0.0), stock.share_factors.get(d, 1.0)
+            # Actions dated on a closed or halted day take effect on the next bar (8299, 2016-07-08 typhoon).
+            after = last_bar or d - timedelta(days=1)
+            dividend, factor = 0.0, 1.0
+            for a in action_days[bisect_right(action_days, after):bisect_right(action_days, d)]:
+                dividend += stock.cash_dividends.get(a, 0.0) * factor
+                factor *= stock.share_factors.get(a, 1.0)
+            last_bar = d
             cash += shares * dividend
             shares *= factor
             prev_ref = (prev_close - dividend) / factor
@@ -231,9 +241,12 @@ def simulate_stock(stock: Stock, sessions: list, judgments: dict, policy: str,
                 cash += shares * o * (1 - slippage) * (1 - SELL_FEE - SELL_TAX)
                 shares = 0.0
                 sleeve.sells += 1
+                sleeve.trades.append((d, "賣出", o))
             elif (n and target and cash > 0 and (shares == 0 or reinvest)
                   and fillable(o, h, l, c, prev_ref, d.isoformat(), "buy")):
-                sleeve.buys += shares == 0
+                if shares == 0:
+                    sleeve.buys += 1
+                    sleeve.trades.append((d, "買進", o))
                 shares += cash / (o * (1 + slippage) * (1 + BUY_FEE))
                 cash, reinvest = 0.0, False
             last_close = prev_close = c
@@ -250,7 +263,7 @@ def simulate_stock(stock: Stock, sessions: list, judgments: dict, policy: str,
                 target = (label != AVOID) if start_held else next_target(policy, label, False)
                 sleeve.flat_on_avoid = label == AVOID and not target
             else:
-                target = next_target(policy, label, target)
+                target = next_target(policy, label, shares > 0)
             reinvest = target and shares > 0 and cash > 0
     return sleeve
 
@@ -443,6 +456,9 @@ def render_report(inputs: Inputs) -> str:
         r, h = stock_pairs[s]
         lines += [_line(f"{NAMES[s]} 三態", r, _mark(beats(r, h))), _line(f"{NAMES[s]} 買進持有", h)]
 
+    lines += ["", "### 主版的交易（三態）", "", "| 個股 | 日期 | 動作 | 開盤價 |", "| --- | --- | --- | ---: |"]
+    lines += [f"| {NAMES[s]} | {d} | {action} | {price:,.2f} |" for s in SYMBOLS for d, action, price in rule[s].trades]
+    lines += [f"| {NAMES[s]} | {end} | 期末收盤 | {inputs.stocks[s].daily.at[end, 'close']:,.2f} |" for s in SYMBOLS]
     lines += ["", "### 主版期間的判斷（月數）", "", "| 個股 | 考慮買進 | 觀望 | 避開 | 未評估 |",
               "| --- | ---: | ---: | ---: | ---: |"]
     for s in SYMBOLS:
@@ -452,7 +468,10 @@ def render_report(inputs: Inputs) -> str:
 
     per_share = judgments_for(inputs, "per_share")
     ps_start = first_evaluable(per_share, SYMBOLS)
-    lines += ["", f"### 附錄：README 每股法（季 EPS ÷ 收盤 ÷ PBR），{ps_start} 起", "", HEADER,
+    breaks = quarterly_roe(inputs.stocks["2408"], "per_share")
+    lines += ["", f"### 附錄：README 每股法（季 EPS ÷ 收盤 ÷ PBR），{ps_start} 起", "",
+              f"南亞科的季 ROE 在 2009 Q2 是 {_pct(breaks[date(2009, 6, 30)])}、2014 Q2 是 "
+              f"{_pct(breaks[date(2014, 6, 30)])}，都是減資造成的斷層，會留在之後 20 季的計算裡。", "", HEADER,
               *compare_rows(inputs, per_share, ps_start)]
 
     relaxed = judgments_for(inputs, "per_share", missing_cash_flow="ignore")

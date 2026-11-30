@@ -196,6 +196,13 @@ def test_cash_dividend_is_paid_on_the_ex_date_and_reinvested_next_month():
     assert sim.value[2] == pytest.approx((held + shares_for(C + held, 9)) * 9)
 
 
+def test_an_action_on_a_day_without_a_bar_applies_on_the_next_bar():
+    frame = etf([("2020-01-02", 10, 10), ("2020-01-13", 9, 9)])
+    sim = simulate(frame, {"2020-01-10": 1.0}, {}, "plain", start="2020-01-01")
+    held = shares_for(C, 10)
+    assert sim.value[1] == pytest.approx(held * 9 + held * 1.0)
+
+
 def test_lump_sum_contributes_once_and_reinvests_dividends():
     frame = etf([("2020-01-02", 10, 10), ("2020-01-10", 9, 9), ("2020-02-03", 9, 9)])
     sim = simulate(frame, {"2020-01-10": 1.0}, {}, "lump_sum", start="2020-01-01")

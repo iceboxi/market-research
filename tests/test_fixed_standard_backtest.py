@@ -183,7 +183,7 @@ def test_avoid_sells_at_the_next_open_with_fee_and_tax():
     days = list(s.daily.index)
     sleeve = simulate_stock(s, days, {D(2020, 1, 31): j(BUY), D(2020, 2, 28): j(AVOID)}, "three_state")
     assert sleeve.values[-1] == pytest.approx(after_cost_buy(1.0, 10) * 20 * (1 - SELL_FEE - SELL_TAX))
-    assert sleeve.sells == 1
+    assert sleeve.trades == [(D(2020, 2, 3), "買進", 10.0), (D(2020, 3, 2), "賣出", 20.0)]
 
 
 def test_watch_keeps_holding():
@@ -217,6 +217,22 @@ def test_dividend_waits_for_the_next_execution_day():
     assert sleeve.values[2] == pytest.approx(held * 9 + held)
     assert sleeve.exposure[3] < 1.0
     assert sleeve.values[-1] == pytest.approx((held + after_cost_buy(held, 9)) * 9)
+
+
+def test_a_dividend_on_a_closed_day_is_paid_on_the_next_bar():
+    s = stock([(D(2016, 7, 1), 10, 10), (D(2016, 7, 4), 10, 10), (D(2016, 7, 11), 9, 9)],
+              cash={D(2016, 7, 8): 1.0})
+    sleeve = simulate_stock(s, list(s.daily.index), {D(2016, 7, 1): j(BUY)}, "three_state")
+    held = after_cost_buy(1.0, 10)
+    assert sleeve.values[-1] == pytest.approx(held * 9 + held)
+
+
+def test_a_later_signal_cancels_an_unfilled_buy_by_the_actual_position():
+    s = stock([(D(2020, 1, 31), 10, 10), (D(2020, 2, 3), 11, 11, 11, 11), (D(2020, 2, 28), 12.1, 12.1, 12.1, 12.1),
+               (D(2020, 3, 2), 12, 12)])
+    sleeve = simulate_stock(s, list(s.daily.index), {D(2020, 1, 31): j(BUY), D(2020, 2, 28): j(WATCH)},
+                            "three_state")
+    assert sleeve.values[-1] == 1.0 and sleeve.trades == []
 
 
 def test_capital_reduction_changes_shares_not_value():

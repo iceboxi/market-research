@@ -107,3 +107,5 @@ def test_whole_line_html_comments_are_hidden():
     assert "block:begin" not in body and "block:end" not in body
     assert "<table>" in body and "<p>before</p>" in body
     assert "&lt;!-- kept --&gt;" in body
+    two, _ = render_markdown("<!-- a --> visible <!-- b -->")
+    assert "visible" in two

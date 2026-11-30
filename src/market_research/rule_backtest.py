@@ -7,7 +7,7 @@ locked price defers an order instead of filling it at zero.
 from __future__ import annotations
 
 import math
-from bisect import bisect_left, insort
+from bisect import bisect_left, bisect_right, insort
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -135,13 +135,19 @@ def simulate(etf: pd.DataFrame, cash_dividends: dict, split_ratios: dict, varian
 
     sim = Simulation()
     shares = free = parked = order = 0.0
-    month, was_stopped, prev_close = None, False, math.nan
+    month, was_stopped, prev_close, last_bar = None, False, math.nan, None
+    action_days = sorted(set(cash_dividends) | set(split_ratios))
     in_period = (etf["date"] >= start) & (etf["date"] <= (end or etf["date"].max()))
     rows = etf[in_period]
     for day, o, h, l, c in rows[["date", "open", "high", "low", "close"]].itertuples(index=False):
-        ratio = split_ratios.get(day, 1.0)
-        free += shares * cash_dividends.get(day, 0.0)
+        # An action dated on a day without a bar takes effect on the next bar.
+        after = bisect_left(action_days, day) if last_bar is None else bisect_right(action_days, last_bar)
+        ratio = 1.0
+        for a in action_days[after:bisect_right(action_days, day)]:
+            free += shares * ratio * cash_dividends.get(a, 0.0)
+            ratio *= split_ratios.get(a, 1.0)
         shares *= ratio
+        last_bar = day
         is_stopped = prior_stopped(day) if uses_signal else False
 
         flow = 0.0
