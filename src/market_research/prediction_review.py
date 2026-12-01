@@ -377,7 +377,7 @@ def evaluate(entries: list[dict], history: dict, now: datetime, bars_fn=None,
     a start. A field other than withdrawn or review that changed since First seen voids it. `bars_fn(symbol, since)`
     returns official daily bars from `since`; it is called once per symbol for due price
     predictions and for held predictions not yet due (to catch a breach). A raised error leaves
-    the due ones not_evaluated and the others pending.
+    the due ones not_evaluated and the others pending, and marks both with `source_error`.
     """
     latest = expected_complete_session("tw", now, closed_sessions)
     records, due, watch = [], [], []
@@ -438,12 +438,14 @@ def evaluate(entries: list[dict], history: dict, now: datetime, bars_fn=None,
     for record, start in due:
         frame = frames[record["claim"]["symbol"]]
         if isinstance(frame, Exception):
-            record.update(status="not_evaluated", reason=f"行情取得失敗：{type(frame).__name__}：{frame}")
+            error = f"{type(frame).__name__}：{frame}"
+            record.update(status="not_evaluated", reason=f"行情取得失敗：{error}", source_error=error)
             continue
         record.update(judge(record["claim"], record["horizon_sessions"], start, frame, latest))
     for record, start in watch:  # not due: only a breach changes the status
         frame = frames[record["claim"]["symbol"]]
         if isinstance(frame, Exception):
+            record["source_error"] = f"{type(frame).__name__}：{frame}"
             continue
         result = judge(record["claim"], record["horizon_sessions"], start, frame, latest)
         if result["status"] == "miss":

@@ -1,4 +1,4 @@
-"""TPEx-listed (.TWO) daily bars from FinMind TaiwanStockPrice (#144); TWD, shares.
+"""FinMind TaiwanStockPrice daily bars (TWD, shares): .TWO stocks (#144) and the TAIEX fallback (#221).
 
 The dataset carries no reference price, so `reference_price` is NaN on every day and
 price watch treats each day like a TWSE 'X' (不比價) day: unadjusted, with a day's
@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from .fundamentals import FINMIND_URL, json_get
-from .twse import COLUMNS, LOOKBACK_MONTHS
+from .twse import COLUMNS, LOOKBACK_MONTHS, TAIEX
 
 PRICE_DATASET = "TaiwanStockPrice"
 
@@ -62,10 +62,30 @@ class FinMindTpexDailyProvider:
     def load(self, symbol: str, period: str = "1y") -> pd.DataFrame:
         if not re.fullmatch(r"[0-9]{4,6}[A-Z]?\.TWO", symbol):
             raise ValueError(f"FinMind TPEx provider supports .TWO tickers, got {symbol}")
-        if period not in LOOKBACK_MONTHS:
-            raise ValueError(f"Unsupported period: {period}")
-        current = self.today or datetime.now(ZoneInfo("Asia/Taipei")).date()
-        first = current.year * 12 + current.month - LOOKBACK_MONTHS[period]
-        start = date(first // 12, first % 12 + 1, 1)
-        url = finmind_price_url(symbol.split(".")[0], start.isoformat())
-        return parse_finmind_price((self.get or json_get)(url), symbol)
+        return _load(self, symbol.split(".")[0], symbol, period)
+
+
+@dataclass
+class FinMindTaiexDailyProvider:
+    """TAIEX OHLC and shares traded as FinMind republishes them; only a fallback for TWSE.
+
+    It matched TWSE MI_5MINS_HIST to the cent for 2026-11-06..11-26 (knowledge/data/README.md).
+    """
+    get: object = None
+    today: object = None
+    source: str = "finmind_taiwan_stock_price_taiex"
+
+    def load(self, symbol: str, period: str = "1y") -> pd.DataFrame:
+        if symbol != TAIEX:
+            raise ValueError(f"FinMind TAIEX provider supports {TAIEX}, got {symbol}")
+        return _load(self, TAIEX, symbol, period)
+
+
+def _load(provider, code: str, symbol: str, period: str) -> pd.DataFrame:
+    """The same months a TWSE provider would cover for `period`, in one FinMind request."""
+    if period not in LOOKBACK_MONTHS:
+        raise ValueError(f"Unsupported period: {period}")
+    current = provider.today or datetime.now(ZoneInfo("Asia/Taipei")).date()
+    first = current.year * 12 + current.month - LOOKBACK_MONTHS[period]
+    start = date(first // 12, first % 12 + 1, 1)
+    return parse_finmind_price((provider.get or json_get)(finmind_price_url(code, start.isoformat())), symbol)

@@ -92,15 +92,57 @@ def period_since(since: date, today: date) -> str:
     raise ValueError(f"起算日 {since} 早於行情來源支援的範圍")
 
 
-def bars_loader(provider, now, closed_sessions=()):
-    """`bars_fn(symbol, since)` over the pipeline's routed provider (TWSE, TPEx via FinMind)."""
-    today = now.astimezone(TAIPEI).date()
+class ReviewBars:
+    """`bars_fn(symbol, since)` for one run over the routed provider (TWSE, TPEx via FinMind).
 
-    def bars(symbol, since):
-        daily = load_daily_bars(provider, "tw", symbol, period_since(since, today), now,
-                                "Asia/Taipei", closed_sessions=closed_sessions)
-        return daily.frame
-    return bars
+    A symbol loads once; a later call that needs no older bars reuses it, a failure included, so
+    the judgments and the snapshot read the same bars. A symbol in `fallbacks` (TAIEX: FinMind)
+    loads from its fallback as a whole frame when the primary fails, so months never mix.
+    `sources` keeps each symbol's source and, after a fallback, why the primary failed.
+    """
+
+    def __init__(self, provider, now, closed_sessions=(), fallbacks=None):
+        self.provider, self.now, self.closed_sessions = provider, now, tuple(closed_sessions)
+        self.today = now.astimezone(TAIPEI).date()
+        self.fallbacks = dict(fallbacks or {})
+        self.sources = {}
+        self._loaded = {}
+
+    def __call__(self, symbol, since):
+        period = period_since(since, self.today)
+        months, cached = self._loaded.get(symbol, (0, None))
+        if isinstance(cached, Exception):
+            raise cached
+        if cached is not None and months >= LOOKBACK_MONTHS[period]:
+            return cached
+        try:
+            frame, source = self._load(symbol, period)
+        except Exception as error:
+            if cached is None:  # a failed wider load keeps the narrower bars already in use
+                self._loaded[symbol] = (LOOKBACK_MONTHS[period], error)
+            raise
+        self._loaded[symbol] = (LOOKBACK_MONTHS[period], frame)
+        self.sources[symbol] = source
+        return frame
+
+    def _daily(self, provider, symbol, period):
+        return load_daily_bars(provider, "tw", symbol, period, self.now, "Asia/Taipei",
+                               closed_sessions=self.closed_sessions)
+
+    def _load(self, symbol, period):
+        try:
+            daily = self._daily(self.provider, symbol, period)
+            return daily.frame, {"source": daily.metadata["source"]}
+        except Exception as error:
+            fallback = self.fallbacks.get(symbol)
+            if fallback is None:
+                raise
+            try:
+                daily = self._daily(fallback, symbol, period)
+            except Exception as second:
+                raise ValueError(f"{error}；備援 {fallback.source}：{type(second).__name__}：{second}") from second
+            return daily.frame, {"source": daily.metadata["source"],
+                                 "fallback_reason": f"{type(error).__name__}：{error}"}
 
 
 # ---------------------------------------------------------------- rendering
@@ -178,7 +220,18 @@ def render_deleted(removed):
     return lines
 
 
-def render_body(records, as_of, run_url, announced, removed=(), reminded_week=None, base_rates=None):
+def render_sources(records, sources=None):
+    """Lines for a symbol this run could not read, or read from its fallback (#221)."""
+    failed = {r["claim"]["symbol"]: r["source_error"] for r in records if r.get("source_error")}
+    lines = [f"**{symbol} 行情取得失敗，這次沒有重新判定**：成績表和狀態只算拿得到行情的預測，"
+             f"下次排程會再判定（{_cell(error)}）。" for symbol, error in sorted(failed.items())]
+    lines += [f"{symbol} 行情改用備援 `{s['source']}`（證交所失敗：{_cell(s['fallback_reason'])}）。"
+              for symbol, s in sorted((sources or {}).items()) if s.get("fallback_reason")]
+    return [line for item in lines for line in (item, "")]
+
+
+def render_body(records, as_of, run_url, announced, removed=(), reminded_week=None, base_rates=None,
+                sources=None):
     ledger_url = f"{REPO_URL}/blob/main/{LEDGER.as_posix()}"
     rules_url = f"{REPO_URL}/blob/main/knowledge/README.md#預測紀錄"
     state = {"schema": STATE_SCHEMA, "as_of": as_of, "announced": announced}
@@ -190,7 +243,8 @@ def render_body(records, as_of, run_url, announced, removed=(), reminded_week=No
              f"**{DISCLAIMER}。** 每日 TW 排程讀[預測紀錄]({ledger_url})，判定到期的價格類預測，"
              "在結果第一次出現時於本 Issue 留言。起算日是預測第一次合併到 main 時最近一個已完成的交易日；"
              f"缺行情或來源失敗標為未評估，下次再判定。寫法見[知識庫 README]({rules_url})。", "",
-             f"最後更新：{as_of}（[執行紀錄]({run_url})）", "", *render_scorecard(records), "", "## 預測", "",
+             f"最後更新：{as_of}（[執行紀錄]({run_url})）", "", *render_sources(records, sources),
+             *render_scorecard(records), "", "## 預測", "",
              *render_table(records),
              *render_deleted(removed), "",
              "<!-- prediction-review-state:" + json.dumps(state, sort_keys=True, separators=(",", ":")) + " -->"]
@@ -215,6 +269,10 @@ def dashboard_payload(result, now, bars_fn, dashboards, closed_sessions=(), run_
         r["claim"]["symbol"] for r in records if r["status"] == "pending" and r["claim"]["kind"] != "manual"}
     since = now.astimezone(TAIPEI).date() - timedelta(days=SNAPSHOT_DAYS)
     public, frames = snapshot(symbols, bars_fn, since)
+    sources = getattr(bars_fn, "sources", {})  # a ReviewBars run; a plain function has none
+    for symbol, item in public.items():
+        if item["status"] == "available" and symbol in sources:
+            item.update(sources[symbol])
     attach_distances(records, public, frames)
     return {"schema": 1, "as_of": result["as_of"], "generated_at": now.isoformat(), "run_url": run_url,
             "snapshot": public, "records": records, "scorecard": scorecard(records),
@@ -272,7 +330,7 @@ def attach_base_rates(records, cached, history_fn):
 
     A source failure is retried on later runs; too little history is final.
     """
-    frames, rates = {}, {}
+    rates, needed = {}, []
     for record in records:
         if record["status"] not in ("hit", "miss") or record["claim"]["kind"] == "manual":
             continue
@@ -280,18 +338,21 @@ def attach_base_rates(records, cached, history_fn):
         if known and (known.get("status") == "available" or not known.get("retry")):
             rates[record["id"]] = record["base_rate"] = known
             continue
-        start = date.fromisoformat(record["start_session"])
+        needed.append((record, date.fromisoformat(record["start_session"])))
+    earliest = {}
+    for record, start in needed:
         symbol = record["claim"]["symbol"]
-        since = base_rate_since(start)
-        key = (symbol, since.year * 12 + since.month)
-        if key not in frames:
-            try:
-                if history_fn is None:
-                    raise RuntimeError("沒有長期行情來源")
-                frames[key] = history_fn(symbol, since)
-            except Exception as error:  # retried next run; the judgment itself stands
-                frames[key] = error
-        frame = frames[key]
+        earliest[symbol] = min(earliest.get(symbol, base_rate_since(start)), base_rate_since(start))
+    frames = {}
+    for symbol, since in earliest.items():
+        try:
+            if history_fn is None:
+                raise RuntimeError("沒有長期行情來源")
+            frames[symbol] = history_fn(symbol, since)
+        except Exception as error:  # retried next run; the judgment itself stands
+            frames[symbol] = error
+    for record, start in needed:
+        frame = frames[record["claim"]["symbol"]]
         if isinstance(frame, Exception):
             rate = {"status": "not_evaluated", "reason": f"行情取得失敗：{type(frame).__name__}：{frame}",
                     "retry": True}
@@ -335,11 +396,13 @@ def sync(sink, entries, history, now, *, run_id, run_url, bars_fn=None, closed_s
             sink.create_comment(number, render_comment(changes, as_of, run_id, run_url, note, reminder))
             comment = "posted"
     removed = deleted(entries, history)
+    sources = dict(getattr(bars_fn, "sources", {}))  # a ReviewBars run; a plain function has none
     sink.update(number, render_body(records, as_of, run_url, announced, removed, reminder or reminded,
-                                    {**(state.get("base_rates") or {}), **base_rates}))
+                                    {**(state.get("base_rates") or {}), **base_rates}, sources))
     return {"status": "synced", "issue_number": number, "as_of": as_of, "run_id": run_id,
             "comment": comment, "changes": [r["id"] for r in changes], "note": note,
-            "deleted": [d["id"] for d in removed], "reminder": reminder, "records": records}
+            "deleted": [d["id"] for d in removed], "reminder": reminder, "sources": sources,
+            "records": records}
 
 
 def main():
@@ -359,15 +422,20 @@ def main():
     else:
         try:
             from market_research.provider import RoutedDailyProvider
+            from market_research.tpex import FinMindTaiexDailyProvider
             now = datetime.now(timezone.utc)
             entries = load_ledger(ROOT / LEDGER, supported_symbols(args.config_dir))
             history, warnings = ledger_history()
             provider = RoutedDailyProvider()
             closed = provider.unscheduled_closures("tw", now)
-            bars_fn = bars_loader(provider, now, closed)
+            fallbacks = {INDEX_SYMBOL: FinMindTaiexDailyProvider()}
+            bars_fn = ReviewBars(provider, now, closed, fallbacks)
+            # Base rates read years of bars on their own: one shared cache would let a long
+            # FinMind fallback replace the TWSE bars the judgments and the snapshot use.
+            history_fn = ReviewBars(provider, now, closed, fallbacks)
             result = sync(GitHubResearchSink(args.repo), entries, history, now,
                           run_id=args.run_id, run_url=args.run_url,
-                          bars_fn=bars_fn, closed_sessions=closed, history_fn=bars_fn)
+                          bars_fn=bars_fn, closed_sessions=closed, history_fn=history_fn)
             result["history_warnings"] = warnings
             try:  # the dashboard data is extra: a failure is reported, never fails the Issue sync
                 dashboards = load_dashboards(ROOT / "knowledge", supported_symbols(args.config_dir))
@@ -379,6 +447,7 @@ def main():
             except Exception as error:
                 result["dashboard"] = {"status": "failed", "error_type": type(error).__name__,
                                        "reason": str(error)}
+            result["sources"] = dict(bars_fn.sources)  # now also the snapshot's symbols
         except Exception as error:  # reported in the receipt and the step summary, then the step fails
             result, failed = {"status": "failed", "error_type": type(error).__name__,
                               "reason": str(error)}, True

@@ -205,6 +205,14 @@ def _awaits_first_session(month: date, today: date) -> bool:
                                           pd.Timestamp(today - timedelta(days=1)))) == 0
 
 
+def _endpoint(exc) -> str:
+    """The TWSE report a transport error came from, such as 'MI_5MINS_HIST ', else ''."""
+    try:
+        return exc.request.url.path.rsplit("/", 1)[-1] + " "
+    except (AttributeError, RuntimeError):  # httpx raises RuntimeError when no request is attached
+        return ""
+
+
 def _load_monthly(provider, label: str, period: str, fetch) -> pd.DataFrame:
     """Every month of `period` from `fetch(request, month)`; any failed month fails closed."""
     if type(provider.timeout_retries) is not int or not 0 <= provider.timeout_retries <= 5:
@@ -241,7 +249,7 @@ def _load_monthly(provider, label: str, period: str, fetch) -> pd.DataFrame:
                         500 <= exc.response.status_code <= 599
                     )
                     if not retryable or attempt == provider.timeout_retries:
-                        failures.append(f"{month}: {exc}")
+                        failures.append(f"{month}: {_endpoint(exc)}{exc}")
                         break
                     time.sleep(min(2 ** attempt, 4))
                 except NoTwseData as exc:
@@ -252,6 +260,9 @@ def _load_monthly(provider, label: str, period: str, fetch) -> pd.DataFrame:
                 except (ValueError, KeyError, TypeError) as exc:
                     failures.append(f"{month}: {exc}")
                     break
+            if failures:
+                # Any failed month fails the whole frame below, so later months are not requested.
+                break
             if provider.request_pause_seconds > 0 and index != len(months) - 1:
                 time.sleep(provider.request_pause_seconds)
     if failures:
