@@ -23,7 +23,9 @@ def test_topic_files_carry_a_valid_dashboard():
     dashboards = load_dashboards(KB, SYMBOLS)
     assert {"market-tw.md", "memory.md"} <= set(dashboards)
     stop = next(r for r in dashboards["market-tw.md"]["rules"] if r["name"] == "0050 停止加碼")
-    assert (stop["state"], stop["symbol"]) == ("active", "TAIEX") and stop["line"] < stop["release"]
+    # The state follows each market follow-up (12/02: released, watching the line); the 7/29 line stays.
+    assert stop["symbol"] == "TAIEX" and stop["line"] == pytest.approx(39384.85)
+    assert stop["line"] < stop.get("release", float("inf"))
     assert {w["symbol"] for w in dashboards["memory.md"]["watch"]} == {"2408.TW", "2344.TW", "8299.TWO"}
     assert {"TAIEX", "8299.TWO"} <= dashboard_symbols(dashboards)
 
