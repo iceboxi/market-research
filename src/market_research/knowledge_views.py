@@ -345,10 +345,23 @@ def scorecard_html(data: dict | None) -> str:
             + (f'<ul class="coverage">{coverage}</ul>' if coverage else ""))
 
 
+def source_warning(data: dict) -> str:
+    """A warning when this run could not read the index, or a prediction's bars (#221)."""
+    failed = {r["claim"]["symbol"] for r in data.get("records") or [] if r.get("source_error")}
+    if latest(data, INDEX) is None:
+        failed.add(INDEX)
+    if not failed:
+        return ""
+    names = "、".join("加權指數" if symbol == INDEX else symbol for symbol in sorted(failed))
+    return (f'<div class="todo warn">{_e(names)}行情沒有取得，這次沒有重新判定：'
+            '成績和進行中的預測不完整，下次排程會再判定。</div>')
+
+
 def todo_html(data: dict | None) -> str:
     if data is None:
         return ('<div class="todo warn">行情和判定沒有更新：這次排程沒有產生 dashboard.json，'
                 '下面只有知識庫寫下的現況。</div>')
+    warning = source_warning(data)
     items = []
     now = latest(data, INDEX)
     for record in data.get("records") or []:
@@ -360,7 +373,7 @@ def todo_html(data: dict | None) -> str:
                          f'<a href="predictions.html#{_e(record["id"])}">{_e(record["id"])}</a> {_e(key_result(record))}</li>')
     if data.get("weekly_reminder"):
         items.append("<li>這週結束後沒有週預測，下週一開盤前要寫新的週預測</li>")
-    return f'<div class="todo"><ul>{"".join(items)}</ul></div>' if items else ""
+    return warning + (f'<div class="todo"><ul>{"".join(items)}</ul></div>' if items else "")
 
 
 def overview_html(dashboards: dict[str, dict], data: dict | None, ledger: dict[str, dict],
@@ -374,7 +387,9 @@ def overview_html(dashboards: dict[str, dict], data: dict | None, ledger: dict[s
         if now.get("atr14"):
             stats.append(f'<div class="stat"><div class="lbl">14 日 ATR</div><div class="val">{price(round(now["atr14"]))}'
                          f'<span class="sub">（{now["atr14_pct"]:.2f}%）</span></div></div>')
-        stats.append(f'<div class="stat"><div class="lbl">行情日</div><div class="val">{_e(now["date"])}</div></div>')
+        backup = '<div class="sub">FinMind 備援</div>' if now.get("fallback_reason") else ""
+        stats.append(f'<div class="stat"><div class="lbl">行情日</div><div class="val">{_e(now["date"])}</div>'
+                     f'{backup}</div>')
         lines = boundary_lines(dashboards)
         if lines:
             near = min(lines, key=lambda r: abs(r["price"] - now["close"]))
@@ -406,7 +421,7 @@ def overview_html(dashboards: dict[str, dict], data: dict | None, ledger: dict[s
 <section class="panel"><div class="panel-head"><h2>進行中的預測</h2><a class="more" href="predictions.html">全部</a></div>{groups or '<p class="sub">沒有進行中的預測。</p>'}</section>
 </div>
 <div class="grid two">
-<section class="panel"><div class="panel-head"><h2>最近判定</h2></div>{f'<ul class="recent">{recent}</ul>' if recent else ('<p class="sub">判定資料沒有更新。</p>' if data is None else '<p class="sub">還沒有判定的預測。</p>')}</section>
+<section class="panel"><div class="panel-head"><h2>最近判定</h2></div>{f'<ul class="recent">{recent}</ul>' if recent else ('<p class="sub">判定資料沒有更新。</p>' if data is None or source_warning(data) else '<p class="sub">還沒有判定的預測。</p>')}</section>
 <section class="panel"><div class="panel-head"><h2>成績</h2></div>{scorecard_html(data)}</section>
 </div>
 <section class="panel refs"><div class="panel-head"><h2>參考</h2></div><ul>{refs}</ul></section>

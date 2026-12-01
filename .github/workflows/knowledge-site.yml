@@ -47,6 +47,11 @@ jobs:
           set -e
           jq -r '"預測回顧：\(.status) issue=#\(.issue_number // "-") comment=\(.comment // "-") dashboard=\(.dashboard.status // "-") \(.error_type // "") \(.reason // "")"' \
             output/prediction_review_receipt.json >> "$GITHUB_STEP_SUMMARY" || true
+          # #221: which symbols this run read, and from which source (TAIEX may fall back to FinMind).
+          jq -r 'select(.dashboard.snapshot) | "\n行情：" + ([.dashboard.snapshot | to_entries[] | "\(.key)=\(.value)"] | join(" "))
+            + "；來源：" + ([(.sources // {}) | to_entries[] | "\(.key)=\(.value.source)\(if .value.fallback_reason
+            then "（備援；證交所：\(.value.fallback_reason)）" else "" end)"] | join(" "))' \
+            output/prediction_review_receipt.json >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
       - name: Build knowledge site
         id: site

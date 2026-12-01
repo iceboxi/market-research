@@ -237,8 +237,8 @@ def test_twse_fails_closed_when_the_server_keeps_disconnecting(monkeypatch):
     with pytest.raises(ValueError, match="TWSE 2330.TW: failed months: 2026-07-01: "
                                          "Server disconnected without sending a response."):
         provider.load("2330.TW", "3mo")
-    assert calls[:3] == ["20260701"] * 3 and len(calls) == 12  # 3 attempts per month
-    assert sleeps == [1, 2] * 4
+    assert calls == ["20260701"] * 3  # 3 attempts, then the later months are not requested
+    assert sleeps == [1, 2]
 
 
 def test_twse_does_not_retry_invalid_official_payload():
@@ -253,4 +253,4 @@ def test_twse_does_not_retry_invalid_official_payload():
                                   request_pause_seconds=0, timeout_retries=2)
     with pytest.raises(ValueError, match="failed months"):
         provider.load("2330.TW", "3mo")
-    assert len(calls) == 4
+    assert len(calls) == 1

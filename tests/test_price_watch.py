@@ -143,6 +143,22 @@ def test_index_provider_fails_closed_when_one_report_fails():
         provider.load("0050.TW", "3mo")
 
 
+def test_index_timeout_names_the_report_and_stops_at_the_first_failed_month(monkeypatch):
+    # #221: 2026-12-01 both reports timed out for every month and the message did not say which.
+    monkeypatch.setattr("market_research.twse.time.sleep", lambda seconds: None)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs["params"]["date"]))
+        raise httpx.ReadTimeout("The read operation timed out", request=httpx.Request("GET", url))
+    provider = TwseIndexProvider(get=get, today=date(2026, 12, 1), request_pause_seconds=0,
+                                 timeout_retries=2)
+    with pytest.raises(ValueError, match="TWSE TAIEX: failed months: 2026-09-01: MI_5MINS_HIST "
+                                         "The read operation timed out$"):
+        provider.load(TAIEX, "3mo")
+    assert calls == [(TWSE_INDEX_URL, "20260901")] * 3
+
+
 def test_router_sends_taiex_to_the_index_provider():
     index, stock = TwseIndexProvider(), TwseDailyProvider()
     router = RoutedDailyProvider(taiwan=stock, taiwan_index=index, united_states=object())
