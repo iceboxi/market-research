@@ -119,20 +119,27 @@ def _start_basis(frame, start_bar, check):
     return prices, None
 
 
-def _early_miss(claim, frame, start_bar, window):
-    """The first session in a partial window where a held claim already broke its level, else None."""
-    prices, reason = _start_basis(frame, start_bar, window[-1])
-    if reason:
-        return None
+def _first_breach(claim, prices, window) -> dict | None:
+    """{breach_session, breach_price} of the first session where a held claim broke its level, else None."""
     above = claim["op"] == ">"
     column = "close" if claim["basis"] == "close" else ("low" if above else "high")
     for day in window:
         price = float(prices.loc[day, column])
         if not (price > claim["level"] if above else price < claim["level"]):
-            return {"status": "miss", "decided_early": True, "start_bar": start_bar.isoformat(),
-                    "start_close": round(float(prices.loc[start_bar, "close"]), 4),
-                    "breach_session": day.isoformat(), "breach_price": round(price, 4)}
+            return {"breach_session": day.isoformat(), "breach_price": round(price, 4)}
     return None
+
+
+def _early_miss(claim, frame, start_bar, window):
+    """The first session in a partial window where a held claim already broke its level, else None."""
+    prices, reason = _start_basis(frame, start_bar, window[-1])
+    if reason:
+        return None
+    breach = _first_breach(claim, prices, window)
+    if breach is None:
+        return None
+    return {"status": "miss", "decided_early": True, "start_bar": start_bar.isoformat(),
+            "start_close": round(float(prices.loc[start_bar, "close"]), 4), **breach}
 
 
 def judge(claim: dict, horizon: int, start, frame: pd.DataFrame, latest) -> dict:
@@ -178,6 +185,8 @@ def judge(claim: dict, horizon: int, start, frame: pd.DataFrame, latest) -> dict
         extreme = float(series.loc[session])
         detail.update(extreme=round(extreme, 4), extreme_session=session.isoformat())
         hit = extreme > claim["level"] if above else extreme < claim["level"]
+        if not hit:  # the day it was decided, which the knowledge site lists results by (#224)
+            detail.update(_first_breach(claim, prices, window))
     return {"status": "hit" if hit else "miss", **detail}
 
 

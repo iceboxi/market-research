@@ -90,6 +90,26 @@ def test_held_intraday_uses_the_lowest_low_after_the_start(window_low, status):
     assert record["check_session"] == "2026-12-01"
 
 
+@pytest.mark.parametrize("lows_after_start, breach, listed_on_check_day", [
+    # 11/20 breaks 37,837.05, 11/23 goes deeper: the miss was decided on 11/20 (#224).
+    ([39000.0, 39000.0, 36000.0, 35442.41] + [39000.0] * 6, "2026-11-20", False),
+    ([39000.0] * 9 + [37000.0], "2026-12-01", True),  # first broken on the check session itself
+])
+def test_a_due_held_miss_keeps_the_day_it_first_broke(lows_after_start, breach, listed_on_check_day):
+    from market_research.knowledge_views import decided_on, todo_html
+    closes = [41040.08, 40092.11] + [40000.0] * 10
+    lows = [40000.0, 39500.0] + lows_after_start
+    _, _, records, _ = run([entry("P-20261117-37837", HELD_LOW, 10)], at("2026-12-01"),
+                           {"TAIEX": bars(closes, lows=lows)})
+    record = records["P-20261117-37837"]
+    assert (record["status"], record["check_session"]) == ("miss", "2026-12-01")
+    assert (record["breach_session"], decided_on(record)) == (breach, breach)
+    assert record["extreme"] == min(lows_after_start)
+    data = {"snapshot": {"TAIEX": {"status": "available", "date": "2026-12-01", "close": 40000.0,
+                                   "change_pct": 0.0}}, "records": list(records.values())}
+    assert ("P-20261117-37837" in todo_html(data)) is listed_on_check_day
+
+
 def test_held_close_below_uses_the_highest_close():
     claim = {"kind": "held", "symbol": "TAIEX", "op": "<", "level": 41000.0, "basis": "close"}
     closes = [41040.08, 40092.11, 40500.0, 40900.0, 40100.0, 40200.0, 40300.0]
