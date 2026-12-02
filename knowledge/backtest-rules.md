@@ -1,6 +1,6 @@
 # 規則回測：照知識庫的規則做，報酬率如何
 
-最後更新：2026-12-01｜事前登記：[#214](https://github.com/iceboxi/market-research/issues/214)、[#216](https://github.com/iceboxi/market-research/issues/216)｜資料：[knowledge/data](data/README.md)，到 2026-11-26 收盤
+最後更新：2026-12-03｜事前登記：[#214](https://github.com/iceboxi/market-research/issues/214)、[#216](https://github.com/iceboxi/market-research/issues/216)｜資料：[knowledge/data](data/README.md)，到 2026-11-26 收盤
 
 非買賣建議。這份用模擬單回答「假設全部聽策略，報酬率如何」。規則定義、主版和過關條件都在跑回測之前寫進 #214、#216，跑完之後不改。
 
@@ -311,6 +311,7 @@ V1 解除後一次補買，每格是 XIRR／最大回撤：
 
 ## 更新紀錄
 
+- **2026-12-03　知識庫同步**：`market-tw.md` 的 0050 停止加碼改成未生效、不再決定扣款（#226）；策略總表的「00631L 不攤平」理由改成深空頭的存活風險，新增「總曝險上限」（not_evaluated）。回測數字沒有變。
 - **2026-12-01　知識庫同步**：README 的季 ROE 改用總額法，`memory.md` 的 v2 判斷降級為檢視區，`market-tw.md` 的 0050 停止加碼標成人工判斷（#219）。方法段補上季底 PBR 落後一季的理由，策略總表的對話判斷模擬單改指向 #218。回測數字沒有變。
 - **2026-12-01　記憶體 v2**：照 #216 回測固定標準 v2 的三態規則，結果不通過（條件 4）。季 ROE 改用總額法，原因見「記憶體 v2：規則與方法」。
 - **2026-12-01　建立**：照 #214 事前登記的規則回測 0050 停止加碼，結果不通過。新增 0050 日線和公司行動檔（`knowledge/data/etfs/`）。
