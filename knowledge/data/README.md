@@ -1,6 +1,6 @@
 # 歷史資料
 
-抓取日：2026-11-26（`etfs/` 是 2026-12-01 用 `--end 2026-11-26` 補抓）｜資料到 2026-11-26 收盤（美股到 11/25，11/26 感恩節休市）｜用途：推論和回測的歷史對照。非買賣建議。
+抓取日：2026-11-26（`etfs/0050_*` 是 2026-12-01、`etfs/00631L_*` 是 2026-12-03 用 `--end 2026-11-26` 補抓）｜資料到 2026-11-26 收盤（美股到 11/25，11/26 感恩節休市）｜用途：推論和回測的歷史對照。非買賣建議。
 
 ## 怎麼用
 
@@ -29,6 +29,8 @@
 | `stocks/<代號>_actions.csv` | 除權息日的現金股利、每 10 股配股，以及減資換算比例 | 2005 起 | FinMind `TaiwanStockDividend`、`TaiwanStockCapitalReductionReferencePrice` | 總報酬指數 |
 | [etfs/0050_daily.csv](etfs/0050_daily.csv) | 0050 日線（開高低收、成交量、成交金額）和總報酬指數（加回現金股利、處理 2025-06-18 分割） | 日線 2003-06-30 起；總報酬指數 2005-01-03 起 | FinMind `TaiwanStockPrice`、`TaiwanStockDividend`、`TaiwanStockSplitPrice` | [規則回測](../backtest-rules.md) |
 | [etfs/0050_actions.csv](etfs/0050_actions.csv) | 除息日的現金股利，以及分割比例（分割前參考價 ÷ 分割後參考價） | 2005 起 | 同上 | 同上 |
+| [etfs/00631L_daily.csv](etfs/00631L_daily.csv) | 00631L 日線（開高低收、成交量、成交金額）和總報酬指數（處理 2026-03-31 一拆 22） | 2014-10-31 起 | FinMind `TaiwanStockPrice`、`TaiwanStockSplitPrice` | [規則回測](../backtest-rules.md) |
+| [etfs/00631L_actions.csv](etfs/00631L_actions.csv) | 分割比例（分割前參考價 ÷ 分割後參考價） | 2026-03-31 | 同上 | 同上 |
 | [macro/fred_monthly.csv](macro/fred_monthly.csv) | 23 個美國景氣指標：初領失業救濟金、零售銷售、實質個人消費支出、耐久財訂單、消費者信心、CPI、利率、信用利差、油價、美元、民間投資等 | 1990-01 起，各序列不同 | FRED | 景氣階段 |
 | [macro/us_indices_daily.csv](macro/us_indices_daily.csv) | 費半、S&P 500、那斯達克收盤 | 1990-01-02 起；費半 1994-05-04 起 | yfinance（`^SOX`、`^GSPC`、`^IXIC`） | 景氣階段、隔夜外部衝擊 |
 

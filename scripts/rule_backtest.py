@@ -1,4 +1,4 @@
-"""Regenerate the numbers in knowledge/backtest-rules.md from knowledge/data (#214, #216).
+"""Regenerate the numbers in knowledge/backtest-rules.md from knowledge/data (#214, #216, #228).
 
 Usage: uv run python scripts/rule_backtest.py [--write]
 Without --write it prints the blocks; with --write it replaces each block between its markers.
@@ -6,7 +6,7 @@ Without --write it prints the blocks; with --write it replaces each block betwee
 import argparse
 from pathlib import Path
 
-from market_research import fixed_standard_backtest, rule_backtest
+from market_research import exposure_backtest, fixed_standard_backtest, rule_backtest
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "knowledge" / "data"
@@ -14,6 +14,7 @@ REPORT = ROOT / "knowledge" / "backtest-rules.md"
 BLOCKS = {
     "rule-backtest": lambda: rule_backtest.render_report(rule_backtest.load_inputs(DATA)),
     "fixed-standard-backtest": lambda: fixed_standard_backtest.render_report(fixed_standard_backtest.load_inputs(DATA)),
+    "exposure-backtest": lambda: exposure_backtest.render_report(exposure_backtest.load_inputs(DATA)),
 }
 
 
