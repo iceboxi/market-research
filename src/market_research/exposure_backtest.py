@@ -7,7 +7,7 @@ suspended or limit-locked bars defer orders instead of filling at zero or going 
 from __future__ import annotations
 
 import math
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -111,7 +111,7 @@ def _apply_actions(
     split_ratios: dict[str, float],
     shares: float,
     last_close: float,
-) -> tuple[float, float, float, float]:
+) -> tuple[float, float, float]:
     after = 0 if last_bar is None else bisect_right(action_days, last_bar)
     dividend, ratio = 0.0, 1.0
     for a in action_days[after:bisect_right(action_days, day)]:
@@ -120,7 +120,59 @@ def _apply_actions(
     div_received = shares * dividend
     new_shares = shares * ratio
     prev_adj = (last_close - dividend) / ratio if np.isfinite(last_close) else math.nan
-    return new_shares, div_received, prev_adj, ratio
+    return new_shares, div_received, prev_adj
+
+
+def _execute_sell(
+    pending_sell: float,
+    shares: float,
+    bar: tuple[float, float, float, float] | None,
+    prev_adj: float,
+    day: str,
+    leveraged: bool,
+    check_limits: bool,
+    fill_price: str,
+    sim: PortfolioSimulation,
+) -> tuple[float, float, float]:
+    if pending_sell <= 0 or shares <= 0:
+        return 0.0, shares, 0.0
+    if (
+        bar is None
+        or not (np.isfinite(prev_adj) and prev_adj > 0)
+        or not fillable_bar(*bar, prev_adj, day, "sell", leveraged, check_limits, fill_price)
+    ):
+        return pending_sell, shares, 0.0
+    sell_shares = min(shares, pending_sell / prev_adj)
+    exec_px = bar[0] if fill_price == "open" else bar[3]
+    gross = sell_shares * exec_px
+    fee = gross * SELL_FEE
+    tax = gross * ETF_SELL_TAX
+    sim.total_fees += fee
+    sim.total_taxes += tax
+    sim.trades += 1
+    return 0.0, shares - sell_shares, gross - fee - tax
+
+
+def _execute_buy(
+    pending_buy: float,
+    shares: float,
+    bar: tuple[float, float, float, float] | None,
+    prev_adj: float,
+    day: str,
+    leveraged: bool,
+    check_limits: bool,
+    fill_price: str,
+    sim: PortfolioSimulation,
+) -> tuple[float, float]:
+    if pending_buy <= 0 or bar is None:
+        return pending_buy, shares
+    if not fillable_bar(*bar, prev_adj, day, "buy", leveraged, check_limits, fill_price):
+        return pending_buy, shares
+    exec_px = bar[0] if fill_price == "open" else bar[3]
+    cost = pending_buy / (1.0 + BUY_FEE)
+    sim.total_fees += pending_buy - cost
+    sim.trades += 1
+    return 0.0, shares + cost / exec_px
 
 
 def _decide_orders(
@@ -220,20 +272,24 @@ def simulate_portfolio(
         bar_631 = bars_631.get(day)
 
         if bar_50 is not None:
-            shares_50, div_50, prev_adj_50, _ = _apply_actions(
+            shares_50, div_50, prev_adj_50 = _apply_actions(
                 day, last_bar_50, action_days_50, cash_50, splits_50, shares_50, last_close_50
             )
             div_cash += div_50
             last_bar_50 = day
+            if np.isfinite(prev_adj_50) and prev_adj_50 > 0:
+                last_close_50 = prev_adj_50
         else:
             prev_adj_50 = last_close_50
 
         if bar_631 is not None:
-            shares_631, div_631, prev_adj_631, _ = _apply_actions(
+            shares_631, div_631, prev_adj_631 = _apply_actions(
                 day, last_bar_631, action_days_631, cash_631, splits_631, shares_631, last_close_631
             )
             div_cash += div_631
             last_bar_631 = day
+            if np.isfinite(prev_adj_631) and prev_adj_631 > 0:
+                last_close_631 = prev_adj_631
         else:
             prev_adj_631 = last_close_631
 
@@ -266,65 +322,22 @@ def simulate_portfolio(
             is_contribution_day = True
 
         # Sells execute before buys on the same session so proceeds fund the paired buy.
-        if pending_sell_631 > 0:
-            if shares_631 <= 0:
-                pending_sell_631 = 0.0
-            elif (
-                bar_631 is not None
-                and np.isfinite(prev_adj_631)
-                and prev_adj_631 > 0
-                and fillable_bar(*bar_631, prev_adj_631, day, "sell", True, check_limits, fill_price)
-            ):
-                sell_shares = min(shares_631, pending_sell_631 / prev_adj_631)
-                exec_px = bar_631[0] if fill_price == "open" else bar_631[3]
-                gross = sell_shares * exec_px
-                fee = gross * SELL_FEE
-                tax = gross * ETF_SELL_TAX
-                shares_631 -= sell_shares
-                pending_buy_50 += gross - fee - tax
-                pending_sell_631 = 0.0
-                sim.total_fees += fee
-                sim.total_taxes += tax
-                sim.trades += 1
+        pending_sell_631, shares_631, net_from_631 = _execute_sell(
+            pending_sell_631, shares_631, bar_631, prev_adj_631, day, True, check_limits, fill_price, sim
+        )
+        pending_buy_50 += net_from_631
 
-        if pending_sell_50 > 0:
-            if shares_50 <= 0:
-                pending_sell_50 = 0.0
-            elif (
-                bar_50 is not None
-                and np.isfinite(prev_adj_50)
-                and prev_adj_50 > 0
-                and fillable_bar(*bar_50, prev_adj_50, day, "sell", False, check_limits, fill_price)
-            ):
-                sell_shares = min(shares_50, pending_sell_50 / prev_adj_50)
-                exec_px = bar_50[0] if fill_price == "open" else bar_50[3]
-                gross = sell_shares * exec_px
-                fee = gross * SELL_FEE
-                tax = gross * ETF_SELL_TAX
-                shares_50 -= sell_shares
-                pending_buy_631 += gross - fee - tax
-                pending_sell_50 = 0.0
-                sim.total_fees += fee
-                sim.total_taxes += tax
-                sim.trades += 1
+        pending_sell_50, shares_50, net_from_50 = _execute_sell(
+            pending_sell_50, shares_50, bar_50, prev_adj_50, day, False, check_limits, fill_price, sim
+        )
+        pending_buy_631 += net_from_50
 
-        if pending_buy_50 > 0 and bar_50 is not None:
-            if fillable_bar(*bar_50, prev_adj_50, day, "buy", False, check_limits, fill_price):
-                exec_px = bar_50[0] if fill_price == "open" else bar_50[3]
-                cost = pending_buy_50 / (1.0 + BUY_FEE)
-                sim.total_fees += pending_buy_50 - cost
-                shares_50 += cost / exec_px
-                pending_buy_50 = 0.0
-                sim.trades += 1
-
-        if pending_buy_631 > 0 and bar_631 is not None:
-            if fillable_bar(*bar_631, prev_adj_631, day, "buy", True, check_limits, fill_price):
-                exec_px = bar_631[0] if fill_price == "open" else bar_631[3]
-                cost = pending_buy_631 / (1.0 + BUY_FEE)
-                sim.total_fees += pending_buy_631 - cost
-                shares_631 += cost / exec_px
-                pending_buy_631 = 0.0
-                sim.trades += 1
+        pending_buy_50, shares_50 = _execute_buy(
+            pending_buy_50, shares_50, bar_50, prev_adj_50, day, False, check_limits, fill_price, sim
+        )
+        pending_buy_631, shares_631 = _execute_buy(
+            pending_buy_631, shares_631, bar_631, prev_adj_631, day, True, check_limits, fill_price, sim
+        )
 
         if is_contribution_day and np.isfinite(planned_exposure):
             if pending_sell_50 == pending_sell_631 == pending_buy_50 == pending_buy_631 == 0.0:
@@ -508,7 +521,7 @@ def compute_metrics(sim: PortfolioSimulation) -> ExposureMetrics:
     r_to_dd = cagr / abs(mdd) if mdd else math.inf
     exp_arr = np.asarray(sim.exposures, dtype=float)
     max_rec_days, max_rec_ok = longest_recovery_days(index)
-    planned_max = max(sim.planned_exposures_non_deferred) if sim.planned_exposures_non_deferred else 0.0
+    planned_max = max(sim.planned_exposures_non_deferred) if sim.planned_exposures_non_deferred else math.nan
     return ExposureMetrics(
         twr_cagr=cagr,
         mdd=mdd,

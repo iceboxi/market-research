@@ -1,6 +1,5 @@
 from pathlib import Path
 
-import pandas as pd
 import pytest
 
 from market_research.exposure_backtest import load_inputs, render_report, run_all
