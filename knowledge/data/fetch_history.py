@@ -163,7 +163,7 @@ def market(out, end):
 
 # ---------------------------------------------------------------- stocks
 
-def total_return_index(px, divs, reductions):
+def total_return_index(px, divs, reductions, limit_before=7.0, limit_after=10.0, strict=False):
     cash, stock = {}, {}
     for r in divs:
         if r.get("CashExDividendTradingDate"):
@@ -181,8 +181,11 @@ def total_return_index(px, divs, reductions):
     # 2009-08-26), so the index starts in 2005 and restarts after any such move with no record.
     start = TRI_FIRST
     for a, b in zip(px, px[1:]):
-        limit = 10.0 if b["date"] >= LIMIT_10PCT_FROM.isoformat() else 7.0
-        if b["date"] not in actions and abs(b["close"] / a["close"] - 1) * 100 > limit + 1.0:
+        limit = limit_after if b["date"] >= LIMIT_10PCT_FROM.isoformat() else limit_before
+        move = (b["close"] / a["close"] - 1) * 100
+        if b["date"] not in actions and abs(move) > limit + 1.0:
+            if strict:
+                raise RuntimeError(f"{b['date']}: close move {move:+.2f}% exceeds {limit}% without action")
             start = max(start, b["date"])
     out, idx, prev = {}, 1.0, None
     for r in px:
@@ -191,7 +194,12 @@ def total_return_index(px, divs, reductions):
             continue
         if prev is not None:
             factor = (1 + stock.get(d, 0) / 10) / red.get(d, 1.0)
-            idx *= (c * factor + cash.get(d, 0.0)) / prev
+            ratio = (c * factor + cash.get(d, 0.0)) / prev
+            if strict:
+                limit = limit_after if d >= LIMIT_10PCT_FROM.isoformat() else limit_before
+                if abs(ratio - 1) * 100 > limit + 1.0:
+                    raise RuntimeError(f"{d}: adjusted move {(ratio - 1) * 100:+.2f}% exceeds {limit}%")
+            idx *= ratio
         out[d] = idx
         prev = c
     return out, [[d, fmt(cash.get(d)), fmt(stock.get(d)), fmt(red.get(d), 6)] for d in actions]
@@ -242,21 +250,25 @@ def stocks(out, end):
 
 # ---------------------------------------------------------------- ETFs
 
-# 00631L is left out: its 20% daily limit would trip total_return_index's 10% restart check.
-ETFS = ["0050"]
+ETFS = {"0050": (7.0, 10.0), "00631L": (14.0, 20.0)}
 
 
 def etfs(out, end):
     print("etfs")
-    for sid in ETFS:
+    for sid, (limit_before, limit_after) in ETFS.items():
         print(" ", sid)
         px = [r for r in finmind("TaiwanStockPrice", sid, "2003-01-01", end) if r["close"] > 0]
         divs = finmind("TaiwanStockDividend", sid, "2003-01-01", end)
         splits = finmind("TaiwanStockSplitPrice", sid, "2003-01-01", end)
+        for r in splits:
+            if not (r.get("before_price") and r["before_price"] > 0
+                    and r.get("after_price") and r["after_price"] > 0):
+                raise RuntimeError(f"{sid} {r.get('date')}: invalid split record {r}")
         # A split is a share-count change at a reference price, the same shape as a reduction.
         as_reductions = [{"date": r["date"], "PostReductionReferencePrice": r["after_price"],
                           "ClosingPriceonTheLastTradingDay": r["before_price"]} for r in splits]
-        tri, _ = total_return_index(px, divs, as_reductions)
+        tri, _ = total_return_index(px, divs, as_reductions,
+                                    limit_before=limit_before, limit_after=limit_after, strict=True)
         write(f"{out}/etfs/{sid}_daily.csv",
               ["date", "open", "high", "low", "close", "volume_shares", "trading_money", "total_return_index"],
               [[r["date"], r["open"], r["max"], r["min"], r["close"], r["Trading_Volume"], r["Trading_money"],
