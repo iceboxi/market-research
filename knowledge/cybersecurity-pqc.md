@@ -1,7 +1,7 @@
 ---
 dashboard:
   as_of: 2026-12-04
-  summary: 美國政府（ONCD／NSA／CISA）與八大科技／AI 巨頭 2026-12-02 聯合呼籲加速遷移至 NIST 後量子密碼（PQC），但官方同時定調目前「無立即且廣泛威脅」，實質影響是將合規預算拉前至 2027-01-01 CNSA 2.0 採購門檻。美股 12/03 收盤後（CIBR +8.33%、NET +13.23%、PANW +14.17%、FTNT +11.32%、LAES +17.28%、ARQQ +39.12%、BTC -9.14%）已補齊美股兩筆預測至 predictions.yaml（全案共 5 筆），美台短線皆維持「不追單日暴漲、等 2027 Q1 營收與法說驗證」追蹤。
+  summary: 美國政府要求加速遷移到後量子密碼，但定調為沒有立即且廣泛的威脅，實質影響是把合規預算提前到 2027-01-01 CNSA 2.0 採購門檻之前。美台資安股 12/03 單日急漲後不追，等 2027 Q1 美股法說和台股 1–2 月營收驗證。
   rules:
     - name: 台股資服短線追高風險（不追漲停）
       state: watch
@@ -129,12 +129,12 @@ dashboard:
 ### 2026-12-02 至 2026-12-03：美國政府 PQC 指引與八大科技公司聯合聲明
 
 - [中性｜交易所／yfinance｜原文] 2026-12-03 美股收盤定案：CIBR 收 110.74（+8.33%，成交量 675.2 萬股，相對 SPY +8.29pp 為 2015 年掛牌以來最大單日超額）、SPY 收 739.18（+0.04%）、NET 收 373.65（+13.23%）、PANW 收 461.91（+14.17%）、FTNT 收 164.58（+11.32%）、CRWD 收 271.62（+13.53%）、LAES 盤中高 4.29 收 3.53（+17.28%，兩日 +59.0%）、ARQQ 盤中高 30.00 收 26.05（+39.12%，兩日 +67.0%）、IONQ 收 34.64（+20.32%）、BTC-USD 收 53,487.51（-9.14%）（yfinance）。
-- [支持｜法規／美國政府｜轉述] 2026-12-02 ONCD、NSA、CISA 發布聯合聲明並搭配 NSA 資安公告 PP-26-4956（「Immediate Actions to Push Toward Post-Quantum」），指出前沿 AI 實驗室負責任揭露影響現行部分加密系統的發現，要求國家安全系統（NSS）盤點加密資產、優先保護韌體簽章與硬體信任根，並配合 2026-06-22 簽署的 EO 14412 落實 2027-01-01 起新採購全面符合 CNSA 2.0（含 ML-KEM-1024、ML-DSA-87）、2030-12-31 汰換舊設備之期限（新聞與政府公告摘要：whitehouse.gov / nsa.gov / cisa.gov）。
-- [削弱｜法規／美國政府｜轉述] ONCD、NSA、CISA 在聯合評估中明確表示，近期的 AI 技術進展「目前並不構成對現行加密系統立即且廣泛的威脅」（not an immediate and widespread threat），核心防範對象是長期「先竊取、後解密（HNDL）」風險（新聞摘要：cisa.gov / cbc.ca）。
-- [支持｜公司／科技聯盟｜轉述] 2026-12-02／12-03 Amazon、Anthropic、Apple、Cloudflare、Google、Microsoft、OpenAI、Oracle 發表聯合聲明，表示強烈支持美國政府指引並呼籲全球組織盡速遷移至 NIST PQC 標準；Cloudflare CEO Matthew Prince 公開提醒不要低估 RSA 與橢圓曲線系統暴露風險，並將 Cloudflare 全面 PQC 路線圖拉前至 2027 年（新聞摘要：anthropic.com / cnn.com / cloudflare.com）。
-- [中性｜公司｜轉述] Palo Alto Networks 已於 2026-02-11 完成對特權存取管理廠商 CyberArk 的併購；CrowdStrike 則於 2026-11-23 宣布以每股 1.135 股換股全股票收購 Zscaler（預計 FY28 下半年交割，尚待反壟斷審查）（新聞摘要：paloaltonetworks.com / crowdstrike.com）。
+- [支持｜法規／美國政府｜轉述] 2026-12-02 ONCD、NSA、CISA 發布聯合聲明並搭配 NSA 資安公告 PP-26-4956（「Immediate Actions to Push Toward Post-Quantum」），指出前沿 AI 實驗室負責任揭露影響現行部分加密系統的發現，要求國家安全系統（NSS）盤點加密資產、優先保護韌體簽章與硬體信任根，並配合 2026-06-22 簽署的 EO 14412 落實 2027-01-01 起新採購全面符合 CNSA 2.0（含 ML-KEM-1024、ML-DSA-87）、2030-12-31 汰換舊設備之期限（[ONCD／NSA／CISA 聯合聲明 PDF，2026-12-02](https://www.whitehouse.gov/wp-content/uploads/2026/12/Encryption-Statement.pdf)、[NSA 公告新聞稿，2026-12-02](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)）。
+- [削弱｜法規／美國政府｜轉述] ONCD、NSA、CISA 在聯合評估中明確表示，近期的 AI 技術進展「目前並不構成對現行加密系統立即且廣泛的威脅」（not an immediate and widespread threat），核心防範對象是長期「先竊取、後解密（HNDL）」風險（[CISA 聯合聲明，2026-12-02](https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities)）。
+- [支持｜公司／科技聯盟｜轉述] 2026-12-02／12-03 Amazon、Anthropic、Apple、Cloudflare、Google、Microsoft、OpenAI、Oracle 發表聯合聲明，表示強烈支持美國政府指引並呼籲全球組織盡速遷移至 NIST PQC 標準；Cloudflare CEO Matthew Prince 於美東 12/02 晚間在 X 上提醒不要低估，並回覆「假設所有用 RSA 或橢圓曲線的都受影響」；Cloudflare 隨後將全面 PQC 時程從 2029 年拉前至 2027 年（[聯合聲明（OpenAI 版），2026-12-02](https://openai.com/index/joint-statement-post-quantum-cryptography/)、[聯合聲明（Anthropic 版）](https://www.anthropic.com/news/joint-statement-post-quantum-cryptography)、[Gizmodo 報導 Prince 貼文，2026-12-03](https://gizmodo.com/cloudflare-ceo-sparks-massive-crypto-sell-off-with-encryption-warning-2000848670)、[Cloudflare 部落格，2026-12-03](https://blog.cloudflare.com/project-quantum-leap/)）。
+- [中性｜公司｜轉述] Palo Alto Networks 已於 2026-02-11 完成對特權存取管理廠商 CyberArk 的併購；CrowdStrike 則於 2026-11-23 宣布以每股 1.135 股換股全股票收購 Zscaler（預計 FY28 下半年交割，尚待反壟斷審查）（[Palo Alto Networks 新聞稿，2026-02-11](https://investors.paloaltonetworks.com/news-releases/news-release-details/palo-alto-networks-completes-acquisition-cyberark-secure--ai-era)、[CrowdStrike 新聞稿，2026-11-23](https://www.crowdstrike.com/en-us/press-releases/crowdstrike-to-acquire-zscaler-bringing-network-security-and-zero-trust-to-the-falcon-platform/)）。
 - [中性｜交易所／官方｜原文] 2026-12-03 台股資安與 PQC 概念股顯著上漲：安碁資訊（6690.TWO）由 12/02 之 232.00 元漲停至 255.00 元（+9.91%）、中華資安（7765.TW）由 335.50 元漲停至 369.00 元（+9.99%）、力旺（3529.TWO）漲至 2,360.00 元（+8.76%）、零壹（3029.TW）漲至 138.00 元（+5.34%）、普鴻（6590.TWO）漲至 96.70 元（+3.87%）（TWSE `STOCK_DAY` / FinMind `TaiwanStockPrice`）。
-- [中性｜交易所｜原文] 2026-12-03 媒體報導台股資安族群漲停同時夾雜台灣本地企業資安攻擊新聞（轉述：storm.mg），並非純粹反映美國 PQC 聯合聲明。
+- [中性｜媒體｜轉述] 2026-12-03 媒體報導台股資安族群漲停同時夾雜台灣本地企業資安攻擊新聞（鴻海 12/02 證實部分資訊系統遭攻擊、王品子公司購物網站異常存取），並非純粹反映美國 PQC 聯合聲明（[風傳媒，2026-12-03 12:54](https://www.storm.mg/article/11187386)）。
 
 ## 推論
 
@@ -156,6 +156,7 @@ dashboard:
 
 ## 更新紀錄
 
+- **2026-12-05**：證據紀錄的轉述新聞補上原始連結與日期，dashboard summary 縮成兩句；判斷與預測不變。
 - **2026-12-04（美股 12/03 收盤後補寫）**：依 yfinance 補齊美股 `2026-12-03` 官方收盤快照，並將原「待確認」兩筆美股預測修正定案後寫入 `predictions.yaml`（`P-20261204-us-cibr-no-chase`、`P-20261204-us-pqc-hype-fade`）。
 - **2026-12-04**：建檔初版（和 `herdr agy` 兩輪討論收斂）。確立 4 層追蹤清單、5 項失效條件、台股 12/03 與美股 12/02 官方基準快照，以及 3 筆 `manual` 預測（`P-20261204-tw-pqc-lag`、`P-20261204-us-pqc-transcripts`、`P-20261204-tw-pqc-rev-lag`）。
 
