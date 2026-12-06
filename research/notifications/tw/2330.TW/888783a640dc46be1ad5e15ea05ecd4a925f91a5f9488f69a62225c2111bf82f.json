@@ -1,0 +1,23 @@
+{
+  "body_sha256": "ad3618dbf10a43d27a8a4a09f4e2df366302be4327b862f52cb2308c956235d3",
+  "comment_id": null,
+  "comparison": {
+    "last_good_snapshot_ids": {
+      "events": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1",
+      "issuer": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1",
+      "monthly_revenue": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1",
+      "technical": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1"
+    },
+    "previous_snapshot_id": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1"
+  },
+  "creation_attempted": false,
+  "id": "888783a640dc46be1ad5e15ea05ecd4a925f91a5f9488f69a62225c2111bf82f",
+  "issue_number": null,
+  "kind": "change_notification",
+  "publication_id": "18a5d34a99bdcd498c289081eada19f6ab01a7e48ce132ea8891689ce3d878d9",
+  "renderer_version": 1,
+  "schema_version": 1,
+  "snapshot_id": "b856925e30a830634b4d918e404dce54786da537ab40493966ff7c8bbb23be7d",
+  "status": "pending",
+  "symbol": "2330.TW"
+}

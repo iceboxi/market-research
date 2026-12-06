@@ -2,8 +2,8 @@
   "consumed_event_ids": [
     "tw-material-c7e0158c2c708a226387"
   ],
-  "consumed_financial_version": "mrev-11509",
-  "last_completed_snapshot_id": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1",
+  "consumed_financial_version": "ifrs-2026-09-30",
+  "last_completed_snapshot_id": "b856925e30a830634b4d918e404dce54786da537ab40493966ff7c8bbb23be7d",
   "pending_rerun": null,
   "schema_version": 1,
   "symbol": "2330.TW"

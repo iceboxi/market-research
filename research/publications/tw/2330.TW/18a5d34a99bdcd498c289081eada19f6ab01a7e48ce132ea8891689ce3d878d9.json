@@ -1,0 +1,21 @@
+{
+  "body_sha256": "eeb014143df6e4a4bb56c40f60162d931ac4b76ac21282c7381c183ecb996556",
+  "comparison": {
+    "last_good_snapshot_ids": {
+      "events": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1",
+      "issuer": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1",
+      "monthly_revenue": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1",
+      "technical": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1"
+    },
+    "previous_snapshot_id": "aa79f11ff13c47b347543702800ab6c33c9f15138bc474ddca5bc8ccd5ef0bb1"
+  },
+  "id": "18a5d34a99bdcd498c289081eada19f6ab01a7e48ce132ea8891689ce3d878d9",
+  "issue_number": null,
+  "kind": "fixed_report",
+  "last_success_id": "b856925e30a830634b4d918e404dce54786da537ab40493966ff7c8bbb23be7d",
+  "renderer_version": 2,
+  "schema_version": 2,
+  "snapshot_id": "b856925e30a830634b4d918e404dce54786da537ab40493966ff7c8bbb23be7d",
+  "status": "pending",
+  "symbol": "2330.TW"
+}
