@@ -14,7 +14,7 @@
     },
     "research": {
       "branch": "research-state-validation",
-      "content_sha256": "69f63deed3101a53e9f937faccf629eff52f1b3f446f4cb463e05fc9dd52bb44",
+      "content_sha256": "38a35b9afc8accafcdf8d395d55cecbd1e349db693ffcdb5a314e6353417a093",
       "legacy_import": {
         "content_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
         "prefix": "research",
