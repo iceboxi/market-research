@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from market_research.knowledge_dashboard import dashboard_symbols, load_dashboards
+from market_research.knowledge_dashboard import STATE_LABELS, dashboard_symbols, load_dashboards, rules_named_in
 from market_research.market_data import load_daily_bars
 from market_research.prediction_ledger import load_ledger, supported_symbols
 from market_research.prediction_review import (
@@ -30,6 +30,7 @@ from scripts.research_github import GitHubResearchSink
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = Path("knowledge") / "predictions.yaml"
 REPO_URL = "https://github.com/iceboxi/market-research"
+SITE_URL = "https://iceboxi.github.io/market-research/knowledge/"
 MARKER = "<!-- market-research:prediction-review -->"
 STATE_RE = re.compile(r"<!-- prediction-review-state:(.*?) -->", re.S)
 STATE_SCHEMA = 1
@@ -299,7 +300,27 @@ def parse_state(body):
     return {"announced": announced, "reminded_week": state.get("reminded_week"), "base_rates": base_rates}
 
 
-def render_comment(changes, as_of, run_id, run_url, note=None, reminder=None):
+def _decision_lines(record, dashboards):
+    """The decision written when the prediction merged, then the current state of the rules it names.
+
+    A merged decision can never change (#183), so it goes stale once a rule changes; the topic
+    frontmatter owns the current state (#211).
+    """
+    decision = record["decision"]
+    written = _taipei(record["first_seen"])[:10]
+    lines = [f"- `{record['id']}` {STATUS_LABELS[record['status']]}。{written} 合併時寫的處置："
+             f"{_line(decision['if_hit' if record['status'] == 'hit' else 'if_miss'])}"
+             f"（規則：{_line(decision['rule'])}）"]
+    named = rules_named_in(decision["rule"], dashboards or {})
+    for name, dashboard, rule in named:
+        note = f"。{_line(rule['note'])}" if rule.get("note") else ""
+        lines.append(f"  - 規則現況（{name}，{dashboard['as_of']}）：{rule['name']} {STATE_LABELS[rule['state']]}{note}")
+    if not named:
+        lines.append(f"  - 規則現況：知識庫找不到這條規則的名稱，以[總覽]({SITE_URL})為準。")
+    return lines
+
+
+def render_comment(changes, as_of, run_id, run_url, note=None, reminder=None, dashboards=None):
     heading = "預測結果" if changes else "週預測提醒"
     lines = [f"<!-- prediction-review-run:{run_id} -->", f"## {heading}：{as_of}（{DISCLAIMER}）", ""]
     if note:
@@ -309,12 +330,10 @@ def render_comment(changes, as_of, run_id, run_url, note=None, reminder=None):
         for r in changes:
             lines.append(f"| `{r['id']}` | {_cell(r['condition'])} | {r['probability']:.2f} | "
                          f"{r['start_session'] or '—'} | {_check(r)} | {_cell(_status(r))} |")
-        actions = [f"- `{r['id']}` {STATUS_LABELS[r['status']]}："
-                   f"{_line(r['decision']['if_hit' if r['status'] == 'hit' else 'if_miss'])}"
-                   f"（規則：{_line(r['decision']['rule'])}）"
-                   for r in changes if r.get("decision") and r["status"] in ("hit", "miss")]
+        actions = [line for r in changes if r.get("decision") and r["status"] in ("hit", "miss")
+                   for line in _decision_lines(r, dashboards)]
         if actions:
-            lines += ["", "對應規則怎麼走：", "", *actions]
+            lines += ["", "對應規則怎麼走（處置寫在預測合併時，之後規則可能改過，以規則現況為準）：", "", *actions]
         lines += ["", "到期的預測請在對話中說「週回顧」寫回顧。"]
     if reminder:
         lines += ["", f"**週預測提醒**：本週（{reminder}）結束後沒有未到期的週預測。"
@@ -363,7 +382,7 @@ def attach_base_rates(records, cached, history_fn):
 
 
 def sync(sink, entries, history, now, *, run_id, run_url, bars_fn=None, closed_sessions=(),
-         history_fn=None):
+         history_fn=None, dashboards=None):
     """Create or update the review Issue; comment once per run when a result first appears."""
     as_of = now.astimezone(TAIPEI).date().isoformat()
     records = evaluate(entries, history, now, bars_fn, closed_sessions)
@@ -393,7 +412,7 @@ def sync(sink, entries, history, now, *, run_id, run_url, bars_fn=None, closed_s
         if sink.find_comments(number, run_marker):
             comment = "already_posted"
         else:
-            sink.create_comment(number, render_comment(changes, as_of, run_id, run_url, note, reminder))
+            sink.create_comment(number, render_comment(changes, as_of, run_id, run_url, note, reminder, dashboards))
             comment = "posted"
     removed = deleted(entries, history)
     sources = dict(getattr(bars_fn, "sources", {}))  # a ReviewBars run; a plain function has none
@@ -433,12 +452,19 @@ def main():
             # Base rates read years of bars on their own: one shared cache would let a long
             # FinMind fallback replace the TWSE bars the judgments and the snapshot use.
             history_fn = ReviewBars(provider, now, closed, fallbacks)
+            # The frontmatter is extra: without it the comment links the site for the rule state
+            # and the dashboard data is reported failed, but the Issue sync still runs.
+            try:
+                dashboards, dashboard_error = load_dashboards(ROOT / "knowledge", supported_symbols(args.config_dir)), None
+            except Exception as error:
+                dashboards, dashboard_error = None, error
             result = sync(GitHubResearchSink(args.repo), entries, history, now,
                           run_id=args.run_id, run_url=args.run_url,
-                          bars_fn=bars_fn, closed_sessions=closed, history_fn=history_fn)
+                          bars_fn=bars_fn, closed_sessions=closed, history_fn=history_fn, dashboards=dashboards)
             result["history_warnings"] = warnings
-            try:  # the dashboard data is extra: a failure is reported, never fails the Issue sync
-                dashboards = load_dashboards(ROOT / "knowledge", supported_symbols(args.config_dir))
+            try:
+                if dashboard_error is not None:
+                    raise dashboard_error
                 payload = dashboard_payload(result, now, bars_fn, dashboards, closed, args.run_url)
                 (args.out / DASHBOARD_NAME).write_text(
                     json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

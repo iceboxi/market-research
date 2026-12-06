@@ -204,7 +204,7 @@ Agent 會以 `knowledge/<檔案>.md` 作為前次結果，依序做以下幾件�
 | `claim` | 見下表 |
 | `horizon_sessions` | 幾個交易日後判定，1–252 |
 | `probability` | 0.5 以上、1 以下。條件要寫成自己認為會發生的方向 |
-| `decision` | 這筆預測對應知識庫哪一條決策規則（`rule`），命中（`if_hit`）和未命中（`if_miss`）時這條規則怎麼走。id 日期在 2026-11-22 以後必填，合併後不能改 |
+| `decision` | 這筆預測對應知識庫哪一條決策規則（`rule`），命中（`if_hit`）和未命中（`if_miss`）時這條規則怎麼走。id 日期在 2026-11-22 以後必填，合併後不能改。`rule` 要寫出主題檔 frontmatter 規則的完整名稱（例如「0050 停止加碼」）：規則之後改了，#192 的結果留言會在原文下面附上那條規則的現況 |
 | `written_at` | 寫的時間，帶時區。只供參考，起算點不看這個欄位 |
 | `withdrawn` | 撤回時寫 `date` 和 `reason` |
 | `review` | 回顧時寫 `date`、`cause`、`note`、`action`。人工判定的預測另外寫 `outcome`（`hit` 或 `miss`） |

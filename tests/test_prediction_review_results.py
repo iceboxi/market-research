@@ -39,7 +39,7 @@ TAIEX_UP = {"kind": "return", "symbol": "TAIEX", "op": ">", "threshold_pct": 0}
 WEEKLY = entry("W-20261117-taiex", TAIEX_UP, 5, trigger="weekly")
 
 
-def run(entries, now, frames=None, sink=None, run_id="1", fail=()):
+def run(entries, now, frames=None, sink=None, run_id="1", fail=(), dashboards=None):
     sink = sink or FakeSink()
     calls = []
 
@@ -49,7 +49,7 @@ def run(entries, now, frames=None, sink=None, run_id="1", fail=()):
             raise ConnectionError("TWSE 連線中斷")
         return frames[symbol]
     result = sync(sink, entries, {e["id"]: SEEN for e in entries}, now, run_id=run_id,
-                  run_url=RUN_URL.format(run_id), bars_fn=bars_fn)
+                  run_url=RUN_URL.format(run_id), bars_fn=bars_fn, dashboards=dashboards)
     return sink, result, {r["id"]: r for r in result["records"]}, calls
 
 
