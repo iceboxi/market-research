@@ -3,9 +3,9 @@
   "issue_number": 74,
   "last_success_id": "a4ae1258f552257014238f505fa299daf8044e04e376193740d3da0814390171",
   "latest_observation_id": "a4ae1258f552257014238f505fa299daf8044e04e376193740d3da0814390171",
-  "pending_notification_id": "aaf55d48d5b86fcfb1a71939edd51ca9abbc7d3905f58316947f62275ecba01e",
+  "pending_notification_id": null,
   "pending_publication_id": null,
-  "published_notification_id": "41369009eb1d849eabc16d541e26b160c935605a313f753878466b91ea1d792e",
+  "published_notification_id": "aaf55d48d5b86fcfb1a71939edd51ca9abbc7d3905f58316947f62275ecba01e",
   "published_publication_id": "080aaf99e6110033c157e2e2e95e99837f182fedfc04814436ec5e5bcb35375e",
   "schema_version": 2,
   "symbol": "2330.TW"

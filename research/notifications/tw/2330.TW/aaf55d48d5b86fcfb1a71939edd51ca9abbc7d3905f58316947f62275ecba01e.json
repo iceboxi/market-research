@@ -1,6 +1,6 @@
 {
   "body_sha256": "03ecff4c3b1be0567f1d231dc3006d512281a578d70769453894abebbee9452a",
-  "comment_id": null,
+  "comment_id": 7467137365,
   "comparison": {
     "last_good_snapshot_ids": {
       "events": "24cd8936e35b1baa6a0685474ba5ef11692d6893c5c7fc18cbcdf604a3057268",
@@ -12,12 +12,12 @@
   },
   "creation_attempted": true,
   "id": "aaf55d48d5b86fcfb1a71939edd51ca9abbc7d3905f58316947f62275ecba01e",
-  "issue_number": null,
+  "issue_number": 74,
   "kind": "change_notification",
   "publication_id": "080aaf99e6110033c157e2e2e95e99837f182fedfc04814436ec5e5bcb35375e",
   "renderer_version": 1,
   "schema_version": 1,
   "snapshot_id": "a4ae1258f552257014238f505fa299daf8044e04e376193740d3da0814390171",
-  "status": "pending",
+  "status": "acked",
   "symbol": "2330.TW"
 }
