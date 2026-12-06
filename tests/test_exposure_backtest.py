@@ -205,18 +205,28 @@ def test_a_buy_carried_into_the_next_month_keeps_its_order_and_counts_in_w_plus_
     assert v3.value[3] == pytest.approx(v3_50 * 100 + v3_631 * 44)
 
 
-def test_a_carried_00631l_buy_counts_in_the_planned_exposure():
-    f50 = etf([("2020-01-02", 100, 100), ("2020-02-03", 100, 100), ("2020-03-02", 100, 100)])
-    f631 = etf([("2020-01-02", 50, 50), ("2020-02-03", NAN, 50), ("2020-03-02", 50, 50)])
-    sim = simulate_portfolio(f50, {}, {}, f631, {}, {}, "B1", 1.5, start="2020-01-01")
+def test_a_carried_00631l_buy_counts_toward_v_l_and_the_planned_exposure():
+    # Decided on #234 (2026-12-07): the unfilled 00631L order counts toward V_L.
+    f50 = etf([("2020-01-02", 100, 100), ("2020-02-03", 100, 100), ("2020-03-02", 100, 100),
+               ("2020-03-03", 100, 100)])
+    f631 = etf([("2020-01-02", 50, 50), ("2020-02-03", NAN, 50), ("2020-03-02", 50, 50),
+                ("2020-03-03", 55, 55)])
     sh50 = buy_shares(0.5 * C, 100) * 2
     sh631 = buy_shares(0.5 * C, 50)
     carried_631 = 0.5 * C
     w_plus = sh50 * 100 + sh631 * 50 + carried_631 + C
-    assert sim.planned_exposures_non_deferred == pytest.approx(
-        [1.5, 1.0 + (sh631 * 50 + carried_631 + 0.5 * C) / w_plus])
-    assert sim.value[2] == pytest.approx(
-        (sh50 + buy_shares(0.5 * C, 100)) * 100 + (sh631 + buy_shares(carried_631 + 0.5 * C, 50)) * 50)
+    v_l = sh631 * 50 + carried_631
+
+    b1 = simulate_portfolio(f50, {}, {}, f631, {}, {}, "B1", 1.5, start="2020-01-01")
+    assert b1.planned_exposures_non_deferred == pytest.approx([1.5, 1.0 + (v_l + 0.5 * C) / w_plus])
+    assert b1.value[3] == pytest.approx(
+        (sh50 + buy_shares(0.5 * C, 100)) * 100 + (sh631 + buy_shares(carried_631 + 0.5 * C, 50)) * 55)
+
+    v1 = simulate_portfolio(f50, {}, {}, f631, {}, {}, "V1", 1.5, start="2020-01-01")
+    buy_631 = min(C, max(0.0, 0.5 * w_plus - v_l))
+    assert v1.planned_exposures_non_deferred == pytest.approx([1.5, 1.0 + (v_l + buy_631) / w_plus])
+    assert v1.value[3] == pytest.approx(
+        (sh50 + buy_shares(C - buy_631, 100)) * 100 + (sh631 + buy_shares(carried_631 + buy_631, 50)) * 55)
 
 
 def test_sell_before_buy_and_deferred_sell_defer_paired_buy():
