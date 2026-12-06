@@ -8,6 +8,8 @@ import pytest
 
 from market_research.exposure_backtest import (
     BUY_FEE,
+    D2_CAGR_DIFF,
+    D2_MDD_DIFF,
     ETF_SELL_TAX,
     SELL_FEE,
     ExposureMetrics,
@@ -171,8 +173,50 @@ def test_split_or_dividend_on_nan_close_preserves_continuity():
         f50, {"2020-01-03": 10.0}, {}, f631, {}, {"2020-01-03": 2.0},
         "B1", 1.5, start="2020-01-01",
     )
+    assert sim.trades == 2
+    assert sim.value[0] == pytest.approx(buy_shares(0.5 * C, 100) * 100 * 2)
     assert sim.value[1] == pytest.approx(sim.value[0])
     assert sim.value[2] == pytest.approx(sim.value[0])
+
+
+def test_a_buy_carried_into_the_next_month_keeps_its_order_and_counts_in_w_plus_not_n():
+    # Decided on #234 (2026-12-06): the carried cash is in W+ but not in the new money N.
+    f50 = etf([("2020-01-02", 100, 100), ("2020-02-03", NAN, 100), ("2020-03-02", 100, 100),
+               ("2020-03-03", 100, 100)])
+    f631 = etf([("2020-01-02", 50, 50), ("2020-02-03", 50, 40), ("2020-03-02", 40, 40),
+                ("2020-03-03", 44, 44)])
+    sh50 = buy_shares(0.5 * C, 100)
+    sh631 = buy_shares(0.5 * C, 50) * 2
+    carried_50 = 0.5 * C
+
+    b1 = simulate_portfolio(f50, {}, {}, f631, {}, {}, "B1", 1.5, start="2020-01-01")
+    assert b1.deferred_contributions == 1
+    b1_50 = sh50 + buy_shares(carried_50 + 0.5 * C, 100)
+    b1_631 = sh631 + buy_shares(0.5 * C, 40)
+    assert b1.value[3] == pytest.approx(b1_50 * 100 + b1_631 * 44)
+
+    v3 = simulate_portfolio(f50, {}, {}, f631, {}, {}, "V3", 1.5, start="2020-01-01")
+    v_l = sh631 * 40
+    w_plus = sh50 * 100 + v_l + carried_50 + C
+    buy_631 = min(0.5 * C, max(0.0, 0.5 * w_plus - v_l))
+    assert 0.5 * (w_plus - carried_50) - v_l < buy_631
+    v3_50 = sh50 + buy_shares(carried_50 + C - buy_631, 100)
+    v3_631 = sh631 + buy_shares(buy_631, 40)
+    assert v3.value[3] == pytest.approx(v3_50 * 100 + v3_631 * 44)
+
+
+def test_a_carried_00631l_buy_counts_in_the_planned_exposure():
+    f50 = etf([("2020-01-02", 100, 100), ("2020-02-03", 100, 100), ("2020-03-02", 100, 100)])
+    f631 = etf([("2020-01-02", 50, 50), ("2020-02-03", NAN, 50), ("2020-03-02", 50, 50)])
+    sim = simulate_portfolio(f50, {}, {}, f631, {}, {}, "B1", 1.5, start="2020-01-01")
+    sh50 = buy_shares(0.5 * C, 100) * 2
+    sh631 = buy_shares(0.5 * C, 50)
+    carried_631 = 0.5 * C
+    w_plus = sh50 * 100 + sh631 * 50 + carried_631 + C
+    assert sim.planned_exposures_non_deferred == pytest.approx(
+        [1.5, 1.0 + (sh631 * 50 + carried_631 + 0.5 * C) / w_plus])
+    assert sim.value[2] == pytest.approx(
+        (sh50 + buy_shares(0.5 * C, 100)) * 100 + (sh631 + buy_shares(carried_631 + 0.5 * C, 50)) * 50)
 
 
 def test_sell_before_buy_and_deferred_sell_defer_paired_buy():
@@ -387,12 +431,15 @@ def test_d2_stress_adverse_and_verdict_branches():
     assert evaluate_d2(main_neutral, stress_all_bad, drifts).outcome == "support_no_averaging"
     assert evaluate_d2(main_avg, stress_all_bad, drifts).outcome == "support_no_averaging"
 
-    # Exactly on tie thresholds (V2 +0.5pp, V3 MDD +2.0pp) -> both main_no_avg and main_avg True -> inconclusive.
     main_tie = {
         (1.25, "V2"): _em(twr=0.225, mdd=-0.42), (1.25, "V3"): _em(twr=0.220, mdd=-0.40),
         (1.5, "V2"): _em(twr=0.255, mdd=-0.46), (1.5, "V3"): _em(twr=0.250, mdd=-0.44),
     }
-    assert evaluate_d2(main_tie, stress_ok, drifts).outcome == "inconclusive"
+    for target in (1.25, 1.5):
+        assert main_tie[(target, "V2")].twr_cagr - main_tie[(target, "V3")].twr_cagr == pytest.approx(D2_CAGR_DIFF)
+        assert main_tie[(target, "V3")].mdd - main_tie[(target, "V2")].mdd == pytest.approx(D2_MDD_DIFF)
+    tie = evaluate_d2(main_tie, stress_ok, drifts)
+    assert (tie.main_no_avg, tie.main_avg, tie.outcome) == (True, True, "inconclusive")
 
 
 # ---------------------------------------------------------------- fetch_history strict ETF check
