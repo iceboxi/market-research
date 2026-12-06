@@ -10,12 +10,12 @@
     "previous_snapshot_id": "24cd8936e35b1baa6a0685474ba5ef11692d6893c5c7fc18cbcdf604a3057268"
   },
   "id": "080aaf99e6110033c157e2e2e95e99837f182fedfc04814436ec5e5bcb35375e",
-  "issue_number": null,
+  "issue_number": 74,
   "kind": "fixed_report",
   "last_success_id": "a4ae1258f552257014238f505fa299daf8044e04e376193740d3da0814390171",
   "renderer_version": 2,
   "schema_version": 2,
   "snapshot_id": "a4ae1258f552257014238f505fa299daf8044e04e376193740d3da0814390171",
-  "status": "pending",
+  "status": "acked",
   "symbol": "2330.TW"
 }
