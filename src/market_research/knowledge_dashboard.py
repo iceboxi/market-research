@@ -15,6 +15,7 @@ import yaml
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 RULE_STATES = {"active", "inactive", "watch"}  # not on/off: YAML 1.1 reads those as booleans
+STATE_LABELS = {"active": "生效", "inactive": "未生效", "watch": "觀察"}
 DASHBOARD_KEYS = {"as_of", "summary", "rules", "watch"}
 RULE_KEYS = {"name", "state", "symbol", "line", "line_label", "release", "release_label", "note"}
 WATCH_KEYS = {"symbol", "name", "stance", "level", "level_label", "note"}
@@ -128,3 +129,9 @@ def load_dashboards(knowledge_dir: Path, symbols: set[str]) -> dict[str, dict]:
 def dashboard_symbols(dashboards: dict[str, dict]) -> set[str]:
     return {item["symbol"] for dashboard in dashboards.values()
             for item in [*dashboard["rules"], *dashboard["watch"]] if "symbol" in item}
+
+
+def rules_named_in(text: str, dashboards: dict[str, dict]) -> list[tuple[str, dict, dict]]:
+    """(file name, dashboard, rule) for every frontmatter rule whose name appears in `text`."""
+    return [(name, dashboard, rule) for name, dashboard in dashboards.items()
+            for rule in dashboard.get("rules") or [] if rule["name"] in text]

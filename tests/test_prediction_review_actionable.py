@@ -89,7 +89,31 @@ def test_a_breach_before_the_check_session_is_a_miss_at_once():
     assert calls == [("TAIEX", date(2026, 11, 17))] and result["changes"] == ["P-20261117-37837"]
     [comment] = sink.comments[901]
     assert "未命中：2026-11-20 最低價 35,738.68，未到檢查日就確定；2026-11-17 收 40,092.11" in comment
-    assert "- `P-20261117-37837` 未命中：被迫賣出還有下一段，不提前分批（規則：0050 停止加碼：收盤跌破 37,837）" in comment
+    assert ("- `P-20261117-37837` 未命中。2026-11-18 合併時寫的處置：被迫賣出還有下一段，不提前分批"
+            "（規則：0050 停止加碼：收盤跌破 37,837）\n"
+            "  - 規則現況：知識庫找不到這條規則的名稱，以[總覽](https://iceboxi.github.io/market-research/knowledge/)為準。") in comment
+
+
+# The decision W-20261129-taiex merged with on 11/29; #192 reposted it on 12/05, after 12/03 had
+# already turned 0050 停止加碼 inactive (market-tw.md frontmatter).
+DECISION_1129 = {"rule": "market-tw.md「決策摘要」被迫賣出的結束訊號（11/23 同時出現）和 P-20261126-35442；"
+                         "0050 停止加碼（收盤在 39,385 下方就維持）",
+                 "if_hit": "這週守住 11/25 低點，反彈後的低點墊高，結束訊號維持；停止加碼照舊，等收盤站上解除線 41,647 再談分批。",
+                 "if_miss": "跌破 11/25 低點，被迫賣出還有下一段"}
+DASHBOARDS_1206 = {"market-tw.md": {"as_of": "2026-12-06", "summary": "s", "watch": [], "rules": [
+    {"name": "0050 停止加碼", "state": "inactive", "symbol": "TAIEX", "line": 39384.85,
+     "note": "12/03 起不再決定扣款"},
+    {"name": "高波動事件後首日不追開盤", "state": "active"}]}}
+
+
+def test_the_comment_gives_the_current_state_of_each_rule_the_decision_names():
+    held = entry("P-20261117-37837", HELD_LOW, 10, decision=DECISION_1129)
+    frame = bars(UP_WEEK[:5], lows=held_lows(35738.68))
+    sink, _, _, _ = run([held], at("2026-11-20"), {"TAIEX": frame}, dashboards=DASHBOARDS_1206)
+    [comment] = sink.comments[901]
+    assert "2026-11-18 合併時寫的處置：跌破 11/25 低點，被迫賣出還有下一段（規則：market-tw.md「決策摘要」" in comment
+    assert "  - 規則現況（market-tw.md，2026-12-06）：0050 停止加碼 未生效。12/03 起不再決定扣款\n" in comment
+    assert "高波動事件後首日不追開盤" not in comment and "找不到這條規則" not in comment
 
 
 def test_held_without_a_breach_stays_pending_until_due():

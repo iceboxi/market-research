@@ -14,10 +14,10 @@ import html
 import exchange_calendars as xcals
 import pandas as pd
 
+from .knowledge_dashboard import STATE_LABELS
 from .prediction_review import claim_text
 
 INDEX = "TAIEX"
-STATE_LABELS = {"active": "生效", "inactive": "未生效", "watch": "觀察"}
 STATUS_BADGES = {"hit": "命中", "miss": "未命中", "pending": "進行中", "awaiting_review": "待回顧",
                  "not_evaluated": "未評估", "void": "作廢", "withdrawn": "撤回"}
 TRIGGERS = {"weekly": "週預測", "event": "事件預測", "inference": "推論轉預測"}
