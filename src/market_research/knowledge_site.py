@@ -78,14 +78,15 @@ ul.rules{list-style:none;padding:0;margin:0}.rule{padding:8px 0;border-top:1px s
 .rule .name{font-weight:600}.lvl{margin:2px 0 0 4px;font-variant-numeric:tabular-nums}
 .lvl .role{display:inline-block;min-width:34px;color:var(--muted);font-size:12px}.lvl .sub{margin-left:38px}
 .ladder td,.ladder th{padding:6px 10px}.ladder tr.now td{font-weight:700;background:var(--bg);border-top:2px solid var(--accent);
-border-bottom:2px solid var(--accent)}.ladder tr.rule .name{font-weight:600}.ladder .name{white-space:nowrap}
+border-bottom:2px solid var(--accent)}.ladder tr.rule .name{font-weight:600}.ladder .name,.ladder .role{white-space:nowrap}
 .panel td{min-width:0}
 @media (max-width:520px){.ladder .atr,.panel .stance{display:none}.statusbar{gap:10px 24px}.stat .big{font-size:26px}
 .panel td,.panel th{padding:6px 6px}.panel td.num .dist{display:block;margin:0}.panel{padding:12px 12px}}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.good{color:var(--ok);font-weight:600}
+td.num,th.num,.md th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.md code{word-break:normal;overflow-wrap:break-word}td.good{color:var(--ok);font-weight:600}
 .pred{padding:10px 0;border-top:1px solid var(--line)}.panel h3+.pred{border-top:0}
 .pred-head{display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted)}.pred-head .prob{margin-left:auto}
-.pred .cond{font-weight:600;margin:2px 0}.pred .result{font-variant-numeric:tabular-nums}
+.pred .cond{font-weight:600;margin:2px 0}.pred .result{font-variant-numeric:tabular-nums}.pred .review{font-size:13px;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}.chip{font-size:12px;padding:1px 8px;border:1px solid var(--line);
 border-radius:6px;background:var(--bg);font-variant-numeric:tabular-nums}
 .pred details{margin-top:4px}.pred summary,details.later>summary{cursor:pointer;color:var(--muted);font-size:12px;padding:4px 0;font-weight:400}
