@@ -304,18 +304,22 @@ def simulate_portfolio(
                 flow = contribution
                 sim.flows.append((day, contribution))
 
-            available_cash = div_cash + pending_buy_50 + pending_buy_631 + flow
-            div_cash = pending_buy_50 = pending_buy_631 = 0.0
+            # #234: a buy still unfilled from last month keeps its order and is cash in W+, not new
+            # money N; an unfilled 00631L order also counts toward V_L.
+            carried_50, carried_631 = pending_buy_50, pending_buy_631
+            new_money = div_cash + flow
+            div_cash = 0.0
             pending_sell_50 = pending_sell_631 = 0.0
 
             v_50 = shares_50 * prev_adj_50 if (shares_50 > 0 and np.isfinite(prev_adj_50)) else 0.0
-            v_l = shares_631 * prev_adj_631 if (shares_631 > 0 and np.isfinite(prev_adj_631)) else 0.0
-            w_plus = v_50 + v_l + available_cash
+            held_l = shares_631 * prev_adj_631 if (shares_631 > 0 and np.isfinite(prev_adj_631)) else 0.0
+            v_l = held_l + carried_631
+            w_plus = v_50 + held_l + carried_50 + carried_631 + new_money
 
             b50, b631, s50, s631 = _decide_orders(
-                variant, target_exposure, is_first_month, lump_sum, available_cash, v_l, w_plus
+                variant, target_exposure, is_first_month, lump_sum, new_money, v_l, w_plus
             )
-            pending_buy_50, pending_buy_631 = b50, b631
+            pending_buy_50, pending_buy_631 = carried_50 + b50, carried_631 + b631
             pending_sell_50, pending_sell_631 = s50, s631
             if w_plus > 0:
                 planned_exposure = 1.0 + (v_l + b631 - s631 + s50) / w_plus
