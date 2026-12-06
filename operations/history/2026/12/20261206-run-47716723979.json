@@ -1,0 +1,69 @@
+{
+  "errors": 0,
+  "event": "workflow_dispatch",
+  "expected_warnings": 0,
+  "health": "healthy",
+  "input_hashes": [
+    {
+      "date": "2026-12-04",
+      "market": "tw",
+      "sha256": "d33eee6439ed5ee04484fd762163a513f7667d13f5a58773974822d4f059b13b",
+      "symbol": "2330.TW"
+    },
+    {
+      "date": "2026-12-04",
+      "market": "tw",
+      "sha256": "8f19d57db5941c7eeda41ee4119f7c1544c2876851838bf52fe96afb55577daa",
+      "symbol": "2317.TW"
+    },
+    {
+      "date": "2026-12-04",
+      "market": "tw",
+      "sha256": "9063f57cc39f2250de9a2ba2de7eb5de55b35850c4e3d32bbca8096975eb5b2d",
+      "symbol": "2454.TW"
+    },
+    {
+      "date": "2026-12-04",
+      "market": "tw",
+      "sha256": "0635d22723cf52598fff1cba648f5210a2df8a9964ae41eba793a02ca26a438d",
+      "symbol": "2356.TW"
+    },
+    {
+      "date": "2026-12-04",
+      "market": "tw",
+      "sha256": "4316c4ca23cb33eea19130f1173047418cfd6fbed88aaf0e84930840a4640b42",
+      "symbol": "3017.TW"
+    },
+    {
+      "date": "2026-12-04",
+      "market": "tw",
+      "sha256": "9f1bc924379f9880854fc7453d7585a7e5298705625c07aeb998fda65d6b51e6",
+      "symbol": "0050.TW"
+    },
+    {
+      "date": "2026-12-04",
+      "market": "tw",
+      "sha256": "5115a0db8e6b89c7294b4581b44b24d0bb9c38906940af40e6a4ec9025ec73b0",
+      "symbol": "00631L.TW"
+    }
+  ],
+  "market": "tw",
+  "mismatches": 0,
+  "observed_at_utc": "2026-12-06T23:33:00.362222+00:00",
+  "reasons": [],
+  "requested": 7,
+  "run_id": "47716723979",
+  "run_url": "https://github.com/iceboxi/market-research/actions/runs/47716723979",
+  "scan_outcome": "success",
+  "scanned": 7,
+  "schema_version": 1,
+  "session_dates": {
+    "tw": [
+      "2026-12-04"
+    ]
+  },
+  "signals": 0,
+  "source_sha": "2c0cb2f64a77296deb813ad40e52ca36043ef685",
+  "strategies": [],
+  "unexpected_warnings": 0
+}
