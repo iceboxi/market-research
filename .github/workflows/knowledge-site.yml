@@ -1,6 +1,7 @@
 name: Knowledge site
 # #206: publishes knowledge/ and the prediction review (#183) to Pages now that the daily
-# scan has no schedule (#159). The Pages site is replaced as a whole on every deploy.
+# scan has no schedule (#159). The Pages site is replaced as a whole on every deploy, so this
+# is the only workflow that deploys it (#222; tests/test_pages_owner.py).
 on:
   schedule:
     # 15:40 Asia/Taipei, the old scan slot: the session has closed, so held predictions
@@ -83,7 +84,7 @@ jobs:
   pages:
     needs: build
     if: always() && github.ref == 'refs/heads/main' && needs.build.outputs.ready == 'true'
-    # Shared with the manual scan and production publication so Pages deploys never race.
+    # Same group as the build job, which the manual scan shares for its #192 sync.
     concurrency:
       group: research-publication-production
       cancel-in-progress: false
