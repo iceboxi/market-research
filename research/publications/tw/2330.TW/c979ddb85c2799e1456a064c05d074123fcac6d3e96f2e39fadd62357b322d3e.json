@@ -1,0 +1,21 @@
+{
+  "body_sha256": "c02a36f8ab4fb7d597f64b05ff5aa2c2840a14a09ff61fc4a97f66465b8c27f8",
+  "comparison": {
+    "last_good_snapshot_ids": {
+      "events": "36ecaa9d5d07e902db8ab6514f9e28ea30f1c07316bf179d14fce2ce067689ae",
+      "issuer": "36ecaa9d5d07e902db8ab6514f9e28ea30f1c07316bf179d14fce2ce067689ae",
+      "monthly_revenue": "36ecaa9d5d07e902db8ab6514f9e28ea30f1c07316bf179d14fce2ce067689ae",
+      "technical": "36ecaa9d5d07e902db8ab6514f9e28ea30f1c07316bf179d14fce2ce067689ae"
+    },
+    "previous_snapshot_id": "36ecaa9d5d07e902db8ab6514f9e28ea30f1c07316bf179d14fce2ce067689ae"
+  },
+  "id": "c979ddb85c2799e1456a064c05d074123fcac6d3e96f2e39fadd62357b322d3e",
+  "issue_number": null,
+  "kind": "fixed_report",
+  "last_success_id": "a1a72995d65e026b36fe144224596a66d5f9b1a650171e15b29e7d9394c23b80",
+  "renderer_version": 2,
+  "schema_version": 2,
+  "snapshot_id": "a1a72995d65e026b36fe144224596a66d5f9b1a650171e15b29e7d9394c23b80",
+  "status": "pending",
+  "symbol": "2330.TW"
+}

@@ -14,14 +14,14 @@
     },
     "research": {
       "branch": "research-state-validation",
-      "content_sha256": "4426a9c549aa09be827d48cdb15f03bd5486cf582f9558cadac19adad3c57816",
+      "content_sha256": "7245af542945de726cc146617f600604eb0af6bb87f0f2fae48ce828930ba398",
       "legacy_import": {
         "content_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
         "prefix": "research",
         "record_count": 0,
         "source_sha": "498e6907fe41194f75bfce2e793643d3bcc3c4e4"
       },
-      "record_count": 175,
+      "record_count": 177,
       "schema_version": 1
     }
   },
