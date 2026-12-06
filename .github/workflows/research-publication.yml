@@ -70,11 +70,6 @@ jobs:
     permissions:
       contents: write
       issues: write
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy_pages.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -90,27 +85,6 @@ jobs:
             args+=(--initialize)
           fi
           uv run --no-sync python -m scripts.research_publication --mode production "${args[@]}" --out publication_production
-      - name: Configure Pages
-        if: success()
-        uses: actions/configure-pages@v5
-      - name: Prepare Pages directory
-        if: success()
-        run: |
-          mkdir -p _site
-          cp publication_production/index.html _site/index.html
-          if ! uv run --no-sync python -m scripts.build_knowledge_site --src knowledge --out _site/knowledge; then
-            rm -rf _site/knowledge
-            echo "知識庫頁面未更新：產生失敗，報告頁照常部署（#173）" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Upload Pages artifact
-        if: success()
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-      - name: Deploy to GitHub Pages
-        id: deploy_pages
-        if: success()
-        uses: actions/deploy-pages@v4
       - name: Publish summary
         if: always()
         run: |

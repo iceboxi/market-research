@@ -116,11 +116,11 @@
 
 | YAML | 觸發 | 用途 | 備註 |
 | --- | --- | --- | --- |
-| `knowledge-site.yml` | schedule、dispatch | **[User]** 預測回顧 Issue #192 與成績表、知識庫部署 Pages | TW 15:40（臺灣）名目排程（#206）；根目錄導向 `knowledge/` |
-| `scan.yml` | dispatch、push | **[User]** 盤後掃描、固定研究、TW 發布後部署 Pages、觀察名單提醒 Issue | 排程於 #206 停用；US 排程與 prospective 步驟已於 #117 移除；提醒 Issue 只在 main 的 TW schedule／dispatch 寫入（#116）；push 只掃 TW，US 只能手動選擇（#135） |
+| `knowledge-site.yml` | schedule、dispatch | **[User]** 預測回顧 Issue #192 與成績表、知識庫部署 Pages | TW 15:40（臺灣）名目排程（#206）；根目錄導向 `knowledge/`；唯一部署 Pages 的 workflow（#222） |
+| `scan.yml` | dispatch、push | **[User]** 盤後掃描、固定研究、觀察名單提醒 Issue | 排程於 #206 停用；#222 起不部署 Pages，報告只在 artifact；US 排程與 prospective 步驟已於 #117 移除；提醒 Issue 只在 main 的 TW schedule／dispatch 寫入（#116）；push 只掃 TW，US 只能手動選擇（#135） |
 | `company-research.yml` | dispatch、push | **[User]** 指定個股研究 | |
 | `event-watch.yml` | dispatch | **[User]** 官方事件觀察，寫 `research-state/events` | 排程於 #206 停用 |
-| `research-publication.yml` | dispatch、push | push／validation：發布驗收；dispatch production：手動發布 2330 並部署 Pages | production 只限 main dispatch |
+| `research-publication.yml` | dispatch、push | push／validation：發布驗收；dispatch production：手動發布 2330 | production 只限 main dispatch；#222 起不部署 Pages，報告只在 artifact |
 | `watchdog.yml` | dispatch | **[Ops]** 排程缺席／失敗監督，寫 incident Issue | 排程於 #206 停用；手動執行會把沒跑的掃描當成缺席 |
 | `test.yml` | PR、push、dispatch | **[CI]** Unit tests | |
 | `state-store-acceptance.yml` | push、dispatch | **[CI/Ops]** state store 驗收；dispatch 可做一次性 operations cutover | |

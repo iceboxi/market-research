@@ -100,7 +100,7 @@ publishes a reference price different from the previous close (a split such as
 00631L's 1-for-22 on 2026-03-31), earlier bars are rescaled by it; 'X' days
 (ex-dividend) stay unadjusted and are listed. Less than 52 weeks or 200
 sessions, or an unexplained gap on an 'X' day, gives `not_evaluated`. The daily
-summary and the Pages "觀察名單總覽" show these rows with the satellites'
+summary and the research site's "觀察名單總覽" show these rows with the satellites'
 review zones; they are display only, never signals. The scan, backtests and
 strategy research do not load benchmarks.
 
@@ -113,7 +113,7 @@ date. A month counts only once public at the cutoff (FinMind `create_time`, else
 the 10th of the following month); a missing month, a lagging source or an
 incomplete announcement snapshot gives `not_evaluated`, never `ok`. All three
 satellites are also in `config/event_watchlist.yaml`. The report, daily summary
-and Pages overview show the status and its basis; `review` asks for a re-read
+and research-site overview show the status and its basis; `review` asks for a re-read
 of the thesis, not a trade.
 
 One Issue titled 觀察名單提醒 ([#139](https://github.com/iceboxi/market-research/issues/139),
@@ -129,7 +129,9 @@ stored state is rebuilt and explained in a comment. `not_evaluated` is never a c
 evaluated value is kept and the body shows the gap. Branch, pull-request and
 validation runs never write it.
 
-The Pages site lists 2330 with its research-state history and, from each daily
+The research site (`research_site.py`; each TW run's `fixed_research/index.html`,
+kept in the run artifact and no longer deployed to Pages since #222, where only
+the knowledge site is published) lists 2330 with its research-state history and, from each
 TW run, the other satellites with today's version only (#125): they are rendered
 from that run's reports, not stored in research-state, and a stock whose report
 cannot become a valid snapshot is left out with its reason in the daily receipt.
