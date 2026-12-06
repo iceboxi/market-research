@@ -10,7 +10,7 @@
     },
     "previous_snapshot_id": "24cd8936e35b1baa6a0685474ba5ef11692d6893c5c7fc18cbcdf604a3057268"
   },
-  "creation_attempted": false,
+  "creation_attempted": true,
   "id": "aaf55d48d5b86fcfb1a71939edd51ca9abbc7d3905f58316947f62275ecba01e",
   "issue_number": null,
   "kind": "change_notification",
