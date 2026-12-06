@@ -43,7 +43,10 @@ def test_overview_shows_the_snapshot_rules_and_a_ladder_around_the_close():
     # Highest first, the close between the release line and the stop line; inactive rules left out.
     assert prices == ["41,500", "40,400", "39,385", "36,000"]
     assert "舊規則" not in ladder and "P-20261117-43000" not in ladder
-    assert "被迫賣出</span> 觸發<br>" in ladder and "P-20261117-36000</span> 守住" in ladder
+    assert '<div><span class="name">被迫賣出</span> <span class="role">觸發</span></div>' in ladder
+    # The id links to its card, with its role and due date on the line below (#225).
+    assert ('<div><a class="name" href="predictions.html#P-20261117-36000">P-20261117-36000</a>'
+            '<span class="sub">守住 · ') in ladder
     assert '<a href="guide.html">寫法</a>' in page
 
 
@@ -153,3 +156,22 @@ def test_range_cards_say_whether_the_close_is_inside():
     page = predictions_html(payload([band, outside], at("2026-11-20")), {}, None)
     card = lambda pid: page[page.index(f'id="{pid}"'):][:page[page.index(f'id="{pid}"'):].index("</article>")]  # noqa: E731
     assert "現在在區間內" in card("P-20261117-band") and "現在在區間外" in card("P-20261117-out")
+
+
+def test_predictions_page_shows_each_review_and_the_manual_result():
+    # #225: cause, action and note were in the ledger but never on the page.
+    review = {"date": "2026-11-21", "cause": "method", "action": "watch", "note": "只用了融資減 5% 那一層"}
+    breach = entry("P-20261117-40000", {"kind": "held", "symbol": "TAIEX", "op": ">", "level": 39600.0,
+                                        "basis": "intraday"}, 21, decision=DECISION, review=review)
+    manual = entry("E-20261117-manual", {"kind": "manual", "text": "人工條件"}, 1,
+                   review={**review, "cause": "correct", "action": "keep", "outcome": "hit"})
+    ledger = {e["id"]: e for e in (breach, manual)}
+    page = predictions_html(payload([breach, manual], at("2026-11-20")), ledger, None)
+    card = lambda pid: page[page.index(f'id="{pid}"'):][:page[page.index(f'id="{pid}"'):].index("</article>")]  # noqa: E731
+    assert '<div class="review">回顧 11/21：方法錯 · 觀察</div>' in card("P-20261117-40000")
+    assert "<summary>P-20261117-40000 · 回顧、理由和規則</summary>" in card("P-20261117-40000")
+    assert "<dt>回顧</dt><dd>只用了融資減 5% 那一層</dd>" in card("P-20261117-40000")
+    assert '<span class="badge hit">命中</span>' in card("E-20261117-manual")
+    assert '<div class="result">人工判定（2026-11-21）</div>' in card("E-20261117-manual")
+    assert '<div class="review">回顧 11/21：判斷正確 · 保留</div>' in card("E-20261117-manual")
+    assert 'class="review"' not in overview_html(DASHBOARDS, payload([breach], at("2026-11-20")), ledger, {}, [])

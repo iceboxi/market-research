@@ -21,6 +21,8 @@ STATE_LABELS = {"active": "生效", "inactive": "未生效", "watch": "觀察"}
 STATUS_BADGES = {"hit": "命中", "miss": "未命中", "pending": "進行中", "awaiting_review": "待回顧",
                  "not_evaluated": "未評估", "void": "作廢", "withdrawn": "撤回"}
 TRIGGERS = {"weekly": "週預測", "event": "事件預測", "inference": "推論轉預測"}
+CAUSES = {"method": "方法錯", "data": "資料錯", "event": "突發事件", "noise": "雜訊", "correct": "判斷正確"}
+ACTIONS = {"keep": "保留", "watch": "觀察", "revise": "修改"}
 OPEN = ("pending", "awaiting_review", "not_evaluated")
 CLOSED = ("void", "withdrawn")
 REFERENCE_SCALE_SESSIONS = 5
@@ -178,7 +180,7 @@ def key_result(record: dict) -> str:
         where = "收盤" if claim.get("basis") == "close" else "盤中"
         return f"{_short(record['breach_session'])} {where} {price(record['breach_price'])}，提前確定"
     if claim["kind"] == "manual":
-        return "人工判定"
+        return record.get("reason") or "人工判定"
     if "check_close" not in record:
         return ""
     if claim["kind"] == "return":
@@ -203,13 +205,25 @@ def _decision(record: dict, entry: dict | None) -> str:
     return "".join(parts)
 
 
+def _review(entry: dict | None) -> tuple[str, str]:
+    """(one line with the review date, cause and action; the note) from the ledger, or empty strings."""
+    review = (entry or {}).get("review")
+    if not review:
+        return "", ""
+    line = f'回顧 {_short(str(review["date"]))}：{CAUSES.get(review["cause"], review["cause"])} · ' \
+        f'{ACTIONS.get(review["action"], review["action"])}'
+    note = " ".join(str(review.get("note") or "").split())
+    return line, (f'<dl class="kv"><dt>回顧</dt><dd>{_e(note)}</dd></dl>' if note else "")
+
+
 def prediction_card(record: dict, entry: dict | None, data: dict | None, full: bool = False) -> str:
     status = record["status"]
     badge = _badge(STATUS_BADGES[status], status) if status in STATUS_BADGES and status != "pending" else ""
     result = key_result(record) if status in ("hit", "miss") else ""
     meta = f'<span class="when">{_e(_when(record, data))}</span>' if status in OPEN else \
         f'<span class="when">{_e(_short(decided_on(record)))}</span>'
-    body = [_decision(record, entry)]
+    review_line, review_note = _review(entry) if full else ("", "")
+    body = [review_note, _decision(record, entry)]
     if full:
         reasoning = " ".join(str((entry or {}).get("reasoning") or "").split())
         if reasoning:
@@ -224,11 +238,12 @@ def prediction_card(record: dict, entry: dict | None, data: dict | None, full: b
             facts.append(("備註", record["reason"]))
         body.append('<dl class="kv">' + "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in facts) + "</dl>")
     details = "".join(body)
-    summary = "理由和規則" if full else "命中、未命中怎麼走"
+    summary = ("回顧、理由和規則" if review_note else "理由和規則") if full else "命中、未命中怎麼走"
     return (f'<article class="pred" id="{_e(record["id"])}"><div class="pred-head">{meta}'
             f'<span class="prob">機率 {record["probability"]:.2f}</span>{badge}</div>'
             f'<div class="cond">{_e(record["condition"])}</div>'
             + (f'<div class="result">{_e(result)}</div>' if result else "")
+            + (f'<div class="review">{_e(review_line)}</div>' if review_line else "")
             + (f'<div class="chips">{_levels(record)}</div>' if record.get("levels") else "")
             + (f'<details><summary>{_e(record["id"])} · {summary}</summary>{details}</details>' if details else
                f'<div class="sub">{_e(record["id"])}</div>')
@@ -287,6 +302,15 @@ def boundary_lines(dashboards: dict[str, dict]) -> list[dict]:
     return out
 
 
+def _ladder_line(row: dict) -> str:
+    """A rule keeps its role beside the name; a prediction id links to its card, role and due date below."""
+    if row["kind"] != "prediction":
+        return f'<div><span class="name">{_e(row["name"])}</span> <span class="role">{_e(row["role"])}</span></div>'
+    due = f' · {_short(row["check"])}' if row.get("check") else ""
+    return (f'<div><a class="name" href="predictions.html#{_e(row["name"])}">{_e(row["name"])}</a>'
+            f'<span class="sub">{_e(row["role"])}{due}</span></div>')
+
+
 def ladder_html(dashboards: dict[str, dict], data: dict | None) -> str:
     now = latest(data, INDEX)
     rows = ladder_rows(dashboards, data)
@@ -301,9 +325,7 @@ def ladder_html(dashboards: dict[str, dict], data: dict | None) -> str:
             placed = True
         move = (row["price"] / now["close"] - 1) * 100 if now else None
         multiple = (row["price"] - now["close"]) / atr if now and atr else None
-        what = "<br>".join(f'<span class="name">{_e(r["name"])}</span> {_e(r["role"])}'
-                           + (f' <span class="sub">{_short(r["check"])}</span>' if r.get("check") else "")
-                           for r in [row, *row.get("also", [])])
+        what = "".join(_ladder_line(r) for r in [row, *row.get("also", [])])
         out.append(f'<tr class="{row["kind"]}"><td class="num">{price(row["price"])}</td><td>{what}</td>'
                    f'<td class="num"><span class="dist {_direction(move or 0)}">{pct(move) if move is not None else "—"}</span></td>'
                    f'<td class="num atr">{f"{multiple:+.1f}".replace("-", "−") if multiple is not None else "—"}</td></tr>')
