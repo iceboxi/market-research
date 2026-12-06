@@ -4,9 +4,9 @@
   "last_success_id": "36ecaa9d5d07e902db8ab6514f9e28ea30f1c07316bf179d14fce2ce067689ae",
   "latest_observation_id": "36ecaa9d5d07e902db8ab6514f9e28ea30f1c07316bf179d14fce2ce067689ae",
   "pending_notification_id": null,
-  "pending_publication_id": "4cd66779eedb9bc1ac228db523791695fa1c37af9df262c22ce40deaa16ee8e1",
+  "pending_publication_id": null,
   "published_notification_id": "888783a640dc46be1ad5e15ea05ecd4a925f91a5f9488f69a62225c2111bf82f",
-  "published_publication_id": "18a5d34a99bdcd498c289081eada19f6ab01a7e48ce132ea8891689ce3d878d9",
+  "published_publication_id": "4cd66779eedb9bc1ac228db523791695fa1c37af9df262c22ce40deaa16ee8e1",
   "schema_version": 2,
   "symbol": "2330.TW"
 }
