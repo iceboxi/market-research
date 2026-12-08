@@ -9,6 +9,7 @@
 | [memory.md](memory.md) | 記憶體：2408 南亞科、2344 華邦電、8299 群聯 |
 | [market-tw.md](market-tw.md) | 台股大盤：加權指數、0050、00631L |
 | [cybersecurity-pqc.md](cybersecurity-pqc.md) | 資安與後量子密碼（PQC）：美股資安平台／ETF、台股硬體 IP 與資服代理 |
+| [tesla-spacex.md](tesla-spacex.md) | Tesla 與 SpaceX：合併破局後的 TSLA、SPCX |
 | [method-forced-selling.md](method-forced-selling.md) | 方法：被迫賣出階段判斷與 P×Q 選股 |
 | [backtest-memory-rules.md](backtest-memory-rules.md) | 回測：固定標準 v1、v2 套用在南亞科、華邦電、群聯的結果 |
 | [backtest-rules.md](backtest-rules.md) | 規則回測（模擬單）：照知識庫的規則做的報酬率，以及每條規則能不能回測的總表 |
@@ -41,7 +42,7 @@
 
 ## 現況（frontmatter）
 
-主題檔（[market-tw.md](market-tw.md)、[memory.md](memory.md)、[cybersecurity-pqc.md](cybersecurity-pqc.md)）開頭的 YAML `dashboard:` 是網頁總覽的資料來源，也是「現況」唯一的位置（#211）。
+主題檔（[market-tw.md](market-tw.md)、[memory.md](memory.md)、[cybersecurity-pqc.md](cybersecurity-pqc.md)、[tesla-spacex.md](tesla-spacex.md)）開頭的 YAML `dashboard:` 是網頁總覽的資料來源，也是「現況」唯一的位置（#211）。
 
 - 每次追蹤或深度更新，先覆寫 frontmatter，再在決策摘要新增日期條目。決策摘要是歷史，不再另外維護「現行規則表」。
 - `as_of` 是判斷日，不是行情日；網頁的行情日由排程抓官方日線。
