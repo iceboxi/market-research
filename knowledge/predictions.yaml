@@ -777,3 +777,38 @@ predictions:
       if_hit: 收回合併預期升溫前的價位，市場沒有把破局當成長期的估值下修；若 P-20261209-tsla-hold-331 也命中，不接刀這條改成 inactive，開始研究沒有合併溢價的 TSLA 估值。
       if_miss: 20 個交易日收不回 384.68，破局後的估值下修成立；維持不接刀，等重啟談判或下一次財報再看。
     written_at: "2026-12-09T01:30:00+08:00"
+
+  - id: E-20261209-fomc
+    trigger: event
+    event: FOMC 12/8–9 利率決議（含經濟預測摘要 SEP）
+    event_time: "2026-12-09T14:00:00-05:00"
+    method: judgment
+    reasoning: >-
+      照 #239 在 12/07 登記的公式填數字，沒有偏離（https://github.com/iceboxi/market-research/issues/239 ）。
+      12/09 加權指數收 38,633.29，跌 343.52 點（−0.88%）；14 日 ATR 1,737.47，占收盤 4.50%
+      （證交所 MI_5MINS_HIST、FMTQIK；ATR 用 market_research.prediction_review._atr，和 Pages dashboard.json 相同）。
+      價位 38,633.29 − 0.5 × 1,737.47 = 37,764.55，比 12/09 收盤低 2.25%。
+      機率查 #239 的表：ATR 4% 以上、12/09 收跌，0.60。
+      表的算法：FOMC 隔天盤中最低守在前收減半個 ATR 之上的比例 0.67（2008–2025 定期會議 150 次），
+      和前一天 ATR ≥ 4%、前一天收跌的一般交易日 0.52（31 天）各占一半，四捨五入到 0.05
+      （knowledge/data/market/taiex_daily.csv；FOMC 日期來自聯準會官網 FOMC calendars）。
+      基準率：判定程式用過去 5 年固定百分比的窗口，跌 2.25% 以內約 0.93，因為 5 年裡大部分時間的 ATR 只有 1% 多；
+      現在同樣的百分比只有半個 ATR，條件樣本都低於基準率，所以機率低於基準率，和 W-20261206-taiex 相同。
+      12/08–12/09 沒有看到 FOMC 以外的大事件：12/09 成交金額 5,667.3 億元，比 12/08 的 6,299.4 億元少，
+      盤中最多比前收低 653.61 點，收跌 343.52 點（證交所 FMTQIK、MI_5MINS_HIST）。
+      反面：前一天 ATR ≥ 4% 而且收跌的 31 天只有 0.52 守住，接近五五波；
+      FOMC 隔天的收盤漲跌比一般交易日大（1 個 ATR 以內 0.69，一般交易日 0.79）；
+      前一天 ATR 4% 以上的 FOMC 只有 2008-10-30 一次，FOMC 和高波動合在一起的樣本幾乎沒有。
+    claim:
+      kind: held
+      symbol: TAIEX
+      op: ">"
+      level: 37764.55
+      basis: intraday
+    horizon_sessions: 1
+    probability: 0.6
+    decision:
+      rule: market-tw.md「決策摘要」高波動事件後首日不追開盤
+      if_hit: 12/10 盤中最低守在前收減半個 ATR 之上，等深回檔的人等不到；FOMC 這種美股盤後公布的事件，「等回檔」的價值打折，週回顧檢查規則的例外條件。
+      if_miss: 12/10 盤中回檔超過半個 ATR，等回檔比追開盤好，規則留著。
+    written_at: "2026-12-09T23:45:00+08:00"
