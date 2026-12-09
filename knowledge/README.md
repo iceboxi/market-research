@@ -16,6 +16,8 @@
 | [backtest-rules.md](backtest-rules.md) | 規則回測（模擬單）：照知識庫的規則做的報酬率，以及每條規則能不能回測的總表 |
 | [method-timing-revenue.md](method-timing-revenue.md) | 方法：回測的公布日對齊（法定期限）與月營收動能條件 |
 | [method-business-cycle.md](method-business-cycle.md) | 方法：景氣循環四階段的判斷指標與配置（美國觀點） |
+| [method-valuation-non-pb.md](method-valuation-non-pb.md) | 方法：不適用 P/B 的產業怎麼估值（同業比較、反推市場期待） |
+| [risk-policy.md](risk-policy.md) | 風險政策：模擬單的雙帳本、最大回撤 −60%、壓力損失表、曝險上限與基準 |
 | [predictions.yaml](predictions.yaml) | 預測紀錄：可以到期判定的預測和回顧（[寫法](#預測紀錄)） |
 | [lessons.md](lessons.md) | 教訓清冊：從預測紀錄跨筆整理出來的重複錯誤，以及現在怎麼防 |
 | [calendar.md](calendar.md) | 事件日曆：接下來要追蹤的財報、營收和總經事件，未來事件只寫在這裡 |
@@ -217,6 +219,7 @@ Agent 逐項核對，只找錯，不改判斷（#245，提示詞 12）：
 | [景氣階段](method-business-cycle.md) | 大盤和景氣循環產業的深度更新 | 用美國指標判斷景氣階段，對照費半。階段和書中對應的配置一起寫，註明是書中做法；榮景後段的訊號寫成風險 | 沒有回測；台灣的對應指標還沒找齊 |
 | [月營收動能](method-timing-revenue.md#月營收動能) | 產業深度更新 | 景氣循環股的「營收轉強」標示為落後訊號，不加分 | 記憶體三檔：營收轉強後，12 個月上漲機率比較低 |
 | [公布日對齊](method-timing-revenue.md#公布日對齊) | 任何回測 | 資料要等法定期限過後才能用，2012 年以前用舊期限 | 已套用在[記憶體回測](backtest-memory-rules.md) |
+| [非 P/B 估值](method-valuation-non-pb.md) | 不適用固定標準的主題要估值時 | 依商業模式選指標，列同業比較表，用股價反推市場期待的成長；結果只當檢視區 | 沒有回測 |
 
 規則：
 
