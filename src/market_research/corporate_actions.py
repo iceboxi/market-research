@@ -6,6 +6,7 @@ pricing it as if nothing happened.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -17,10 +18,11 @@ DIVIDEND = "TaiwanStockDividend"
 SPLIT = "TaiwanStockSplitPrice"
 REDUCTION = "TaiwanStockCapitalReductionReferencePrice"
 DATASETS = (DIVIDEND, SPLIT, REDUCTION)
-# The dividend table's start_date filters on its announcement `date`, which precedes the ex-date
-# by weeks (2330: announced 2026-11-25, ex 2026-12-10); query this far back and filter on ex-dates.
-ANNOUNCEMENT_LEAD = timedelta(days=366)
-TW_SYMBOL = re.compile(r"^(\d{4,6}[A-Z]?)\.(TW|TWO)$")
+# The dividend table's start_date filters on its record `date`, 6–8 days after the ex-date in every
+# row checked (2330 ex 2026-12-10, date 2026-12-16); the lead keeps a row whose date precedes its
+# ex-date in the result. Rows whose ex-dates are all before `since` are skipped unvalidated.
+DIVIDEND_LEAD = timedelta(days=31)
+TW_SYMBOL = re.compile(r"(\d{4,6}[A-Z]?)\.(TW|TWO)")
 DIVIDEND_FIELDS = ("CashEarningsDistribution", "CashStatutorySurplus", "CashExDividendTradingDate",
                    "StockEarningsDistribution", "StockStatutorySurplus", "StockExDividendTradingDate")
 SPLIT_FIELDS = ("date", "before_price", "after_price")
@@ -54,7 +56,7 @@ def data_id(symbol: str) -> str | None:
     """FinMind id of a TWSE/TPEx symbol; None for TAIEX, which has no corporate actions."""
     if symbol == "TAIEX":
         return None
-    match = TW_SYMBOL.match(symbol)
+    match = TW_SYMBOL.fullmatch(symbol)
     if not match:
         raise ValueError(f"{symbol} 不是台股代號（例如 2330.TW、8299.TWO）")
     return match.group(1)
@@ -72,10 +74,17 @@ def finmind_get(params: dict) -> dict:
 
 def _rows(get, dataset: str, stock_id: str, start: date) -> list[dict]:
     payload = get({"dataset": dataset, "data_id": stock_id, "start_date": start.isoformat()})
-    if not isinstance(payload, dict) or payload.get("msg") != "success" or not isinstance(payload.get("data"), list):
-        message = payload.get("msg") if isinstance(payload, dict) else type(payload).__name__
+    if (not isinstance(payload, dict) or payload.get("msg") != "success" or payload.get("status", 200) != 200
+            or not isinstance(payload.get("data"), list)):
+        message = f"{payload.get('msg')} status={payload.get('status')}" if isinstance(payload, dict) else type(payload).__name__
         raise CorporateActionsUnavailable(f"FinMind {dataset} {stock_id}：{message}")
+    if not all(isinstance(row, dict) for row in payload["data"]):
+        raise CorporateActionsUnavailable(f"FinMind {dataset} {stock_id}：資料列不是物件")
     return payload["data"]
+
+
+def _finite(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _require(row: dict, fields, dataset: str) -> None:
@@ -88,7 +97,7 @@ def _amount(row: dict, *fields) -> float:
     total = 0.0
     for name in fields:
         value = row[name]
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        if not _finite(value) or value < 0:
             raise CorporateActionsUnavailable(f"FinMind {DIVIDEND} {row.get('date')} {name}={value!r}")
         total += float(value)
     return total
@@ -104,19 +113,21 @@ def _ex_date(value) -> date | None:
         raise CorporateActionsUnavailable(f"FinMind {DIVIDEND} 除權息日格式不對：{value!r}") from error
 
 
-def _dividends(rows: list[dict]) -> list[Action]:
+def _dividends(rows: list[dict], since: date) -> list[Action]:
     cash: dict[date, float] = {}
     stock: dict[date, float] = {}
     for row in rows:
         _require(row, DIVIDEND_FIELDS, DIVIDEND)
-        amount = _amount(row, "CashEarningsDistribution", "CashStatutorySurplus")
-        day = _ex_date(row["CashExDividendTradingDate"])
-        if amount > 0 and day:
-            cash[day] = cash.get(day, 0.0) + amount
-        amount = _amount(row, "StockEarningsDistribution", "StockStatutorySurplus")
-        day = _ex_date(row["StockExDividendTradingDate"])
-        if amount > 0 and day:
-            stock[day] = stock.get(day, 0.0) + amount
+        cash_day = _ex_date(row["CashExDividendTradingDate"])
+        stock_day = _ex_date(row["StockExDividendTradingDate"])
+        if cash_day and cash_day >= since:
+            amount = _amount(row, "CashEarningsDistribution", "CashStatutorySurplus")
+            if amount > 0:
+                cash[cash_day] = cash.get(cash_day, 0.0) + amount
+        if stock_day and stock_day >= since:
+            amount = _amount(row, "StockEarningsDistribution", "StockStatutorySurplus")
+            if amount > 0:
+                stock[stock_day] = stock.get(stock_day, 0.0) + amount
     return ([Action(day, "cash_dividend", cash=value) for day, value in cash.items()]
             + [Action(day, "stock_dividend", share_factor=1.0 + value / 10.0) for day, value in stock.items()])
 
@@ -127,7 +138,7 @@ def _price_ratio(rows: list[dict], dataset: str, fields, kind: str) -> list[Acti
         _require(row, fields, dataset)
         _, before_field, after_field = fields
         before, after = row[before_field], row[after_field]
-        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 for x in (before, after)):
+        if not all(_finite(x) and x > 0 for x in (before, after)):
             raise CorporateActionsUnavailable(f"FinMind {dataset} {row['date']} 價格不是正數：{before!r}／{after!r}")
         try:
             day = date.fromisoformat(row["date"])
@@ -143,8 +154,8 @@ def load_actions(symbol: str, since: date, get=finmind_get) -> list[Action]:
     stock_id = data_id(symbol)
     if stock_id is None:
         return []
-    actions = (_dividends(_rows(get, DIVIDEND, stock_id, since - ANNOUNCEMENT_LEAD))
-               + _price_ratio(_rows(get, SPLIT, stock_id, since - ANNOUNCEMENT_LEAD), SPLIT, SPLIT_FIELDS, "split")
-               + _price_ratio(_rows(get, REDUCTION, stock_id, since - ANNOUNCEMENT_LEAD), REDUCTION,
-                              REDUCTION_FIELDS, "reduction"))
+    # Split and reduction rows are dated on the first session after the action, so `since` filters them.
+    actions = (_dividends(_rows(get, DIVIDEND, stock_id, since - DIVIDEND_LEAD), since)
+               + _price_ratio(_rows(get, SPLIT, stock_id, since), SPLIT, SPLIT_FIELDS, "split")
+               + _price_ratio(_rows(get, REDUCTION, stock_id, since), REDUCTION, REDUCTION_FIELDS, "reduction"))
     return sorted((a for a in actions if a.date >= since), key=lambda a: (a.date, a.kind))

@@ -14,13 +14,13 @@ from pathlib import Path
 from market_research.corporate_actions import CorporateActionsUnavailable, finmind_get, load_actions
 
 TAIPEI = timezone(timedelta(hours=8))
-# (symbol, since, kind that must appear, market) — each kind is a known past action.
+# (symbol, since, kinds that must appear, market) — each kind is a known past action.
 CASES = (
-    ("0050.TW", date(2025, 1, 1), "split", "上市 ETF"),        # 1:4 split effective 2025-06-18
-    ("0050.TW", date(2025, 1, 1), "cash_dividend", "上市 ETF"),
-    ("2330.TW", date(2025, 1, 1), "cash_dividend", "上市股票"),
-    ("8299.TWO", date(2024, 1, 1), "cash_dividend", "上櫃股票"),
-    ("2408.TW", date(2014, 1, 1), "reduction", "上市股票"),    # reduction effective 2014-09-09
+    ("0050.TW", date(2025, 1, 1), ("split", "cash_dividend"), "上市 ETF"),  # 1:4 split effective 2025-06-18
+    ("2330.TW", date(2025, 1, 1), ("cash_dividend",), "上市股票"),
+    ("8299.TWO", date(2024, 1, 1), ("cash_dividend",), "上櫃股票"),
+    ("2408.TW", date(2014, 1, 1), ("reduction",), "上市股票"),    # loss reduction effective 2014-09-09
+    ("2317.TW", date(2018, 10, 1), ("reduction",), "上市股票"),   # cash-refund reduction effective 2018-10-26
 )
 
 
@@ -34,13 +34,15 @@ def recording_get(fields: dict):
     return get
 
 
-def run_case(symbol, since, kind, market, get) -> dict:
+def run_case(symbol, since, kinds, market, get) -> dict:
+    expect = "、".join(kinds)
     try:
         actions = load_actions(symbol, since, get=get)
     except CorporateActionsUnavailable as error:
-        return {"symbol": symbol, "market": market, "expect": kind, "ok": False, "error": str(error)}
-    found = [a for a in actions if a.kind == kind]
-    return {"symbol": symbol, "market": market, "expect": kind, "since": since.isoformat(), "ok": bool(found),
+        return {"symbol": symbol, "market": market, "expect": expect, "ok": False, "error": str(error)}
+    found = [a for a in actions if a.kind in kinds]
+    ok = all(any(a.kind == kind for a in found) for kind in kinds)
+    return {"symbol": symbol, "market": market, "expect": expect, "since": since.isoformat(), "ok": ok,
             "count_by_kind": {k: sum(a.kind == k for a in actions) for k in sorted({a.kind for a in actions})},
             "sample": [{"date": a.date.isoformat(), "cash": a.cash, "share_factor": round(a.share_factor, 6),
                         "price_before": a.price_before, "price_after": a.price_after} for a in found[:3]]}
