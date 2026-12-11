@@ -1,0 +1,43 @@
+name: Paper ledger corporate actions probe
+# #218 Go condition 2 (#249): FinMind dividend, split and reduction tables must load on Actions,
+# and a failed query must surface as unavailable. Read-only; anonymous FinMind calls only.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']  # tag pushes skip path filters; see docs/WORKFLOW_BRANCH_AUDIT.md E
+    paths:
+      - 'src/market_research/corporate_actions.py'
+      - 'scripts/paper_actions_probe.py'
+      - 'tests/test_corporate_actions.py'
+      - '.github/workflows/paper-actions-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.12
+      - run: uv lock --check
+      - run: uv sync --extra dev --locked
+      - name: Unit tests for the reader
+        run: uv run --no-sync pytest tests/test_corporate_actions.py
+      - name: Live FinMind probe (0050, TWSE, TPEx, reduction, forced failure)
+        run: uv run --no-sync python -m scripts.paper_actions_probe --out paper_actions_output
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f paper_actions_output/paper_actions_probe.md ]; then
+            cat paper_actions_output/paper_actions_probe.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paper-actions-probe-${{ github.run_id }}
+          path: |
+            paper_actions_output/paper_actions_probe.json
+            paper_actions_output/paper_actions_probe.md
+          retention-days: 14
+          if-no-files-found: warn

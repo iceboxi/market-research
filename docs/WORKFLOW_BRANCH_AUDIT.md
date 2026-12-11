@@ -110,7 +110,7 @@
 - 本次清理移除該 synthetic 檔，並把 `ops-validation.yml` 的 push 限定在 branch。修改這個檔案本身也會觸發它，所以已透過 Actions 將它設為 `disabled_manually`（與 `scripts/state_store_acceptance.py` 的 cutover 前置條件一致）；需要 smoke test 時，先 `gh workflow enable ops-validation.yml`。
 - 後續所有帶 `push` 的 workflow 都加上 `branches: ['**']`，推 tag 不再觸發任何 push workflow（見 F）。
 
-## F. 現行 workflow 清單（2026-11-28，20 個）
+## F. 現行 workflow 清單（2026-12-10，21 個）
 
 所有 `push` trigger 都限定 `branches: ['**']`，tag push 不會觸發。
 
@@ -130,6 +130,7 @@
 | `lock.yml` | push、dispatch | **[Build]** 檢查／產生 `uv.lock` | main 上可能 commit |
 | `tw-source-adoption.yml` | dispatch、push | **[Data]** 台股來源探測 | |
 | `sec-live-acceptance.yml` | dispatch | **[Data]** SEC 財報 live 驗收 | 美股 gate |
+| `paper-actions-probe.yml` | dispatch、push | **[Data]** FinMind 公司行動三表探測（模擬單 #218 Go 條件 2，#249） | 唯讀、匿名呼叫 |
 | `prospective-bootstrap.yml` | dispatch | **[Migration]** prospective state 遷移 | #19 未完成 |
 | `strategy-research.yml` | dispatch、push | **[Research]** 單一型態研究 | |
 | `final-acceptance.yml` | dispatch、push | **[Research]** 4 型態 × 2 市場批次重跑 | |
