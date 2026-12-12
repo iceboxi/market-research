@@ -92,6 +92,12 @@ def test_a_trigger_locked_past_its_valid_sessions_still_fills():
     assert result.events[-1].price == 104.5
 
 
+def test_a_breakout_touch_triggers_at_or_above_its_level():
+    result = run(single(entry=touch(105, 5, ">="), stop=95), {"0050.TW": line(100, 103, 105, 106)}, days=3)
+    assert kinds(result) == [(S[1], "trigger", ""), (S[2], "buy", "")]
+    assert result.events[1].price == 105
+
+
 def test_a_rejected_gate_records_its_reason_and_a_deferred_gate_waits():
     rejected = run(single(), {}, days=2, can_enter=lambda order, day: Gate("reject", "風險預算超過 60%"))
     assert kinds(rejected) == [(S[0], "not_entered", "風險預算超過 60%")]
@@ -140,7 +146,8 @@ def test_close_event_after_the_order_closed_changes_nothing():
     data = {"0050.TW": line(100, 100, 94, 95, 96, 97)}
     plain = run(single(stop=95), data, days=5)
     closed = run(single(stop=95), data, days=5, close_session=S[4])
-    assert plain.status == "closed" and closed == plain
+    assert kinds(plain) == [(S[0], "buy", ""), (S[1], "exit_signal", "觸及失效線"), (S[2], "sell", "")]
+    assert closed == plain
 
 
 # ---------------------------------------------------------------- price limits, suspension, data
@@ -152,6 +159,23 @@ def test_a_one_price_ten_percent_bar_locks_a_stock_but_not_a_two_times_etf():
     etf = run(single("00631L.TW", stress="tw_2x_etf"), {"00631L.TW": {PRE: (20, 20), S[0]: lock(22),
                                                                      S[1]: (22, 22.5)}}, days=2)
     assert kinds(etf)[0] == (S[0], "buy", "") and etf.events[0].price == 22
+
+
+def test_a_two_times_etf_locks_at_twenty_percent_and_fails_past_twenty_one():
+    locked = run(single("00631L.TW", stress="tw_2x_etf"), {"00631L.TW": {PRE: (20, 20), S[0]: lock(24),
+                                                                        S[1]: (24, 24.5)}}, days=2)
+    assert kinds(locked)[:2] == [(S[0], "deferred", "一字鎖死"), (S[1], "buy", "")]
+    gap = run(single("00631L.TW", stress="tw_2x_etf"), {"00631L.TW": line(20, 20, 24.3)}, days=2)
+    assert gap.status == "not_evaluated" and "超過 21%" in gap.not_evaluated
+
+
+def test_a_limit_down_lock_defers_the_sell():
+    rows = line(100, 100, 94) | {S[2]: lock(84.6), S[3]: (84.6, 85)}
+    result = run(single(stop=95), {"0050.TW": rows}, days=4)
+    shares = UNIT_CASH / (100 * (1 + F))
+    assert kinds(result) == [(S[0], "buy", ""), (S[1], "exit_signal", "觸及失效線"), (S[2], "deferred", "一字鎖死"),
+                             (S[3], "sell", "")]
+    assert result.value == approx(shares * 84.6 * ETF_OUT)
 
 
 def test_a_fifteen_percent_move_is_a_limit_for_a_two_times_etf_but_unexplained_for_a_stock():
@@ -172,6 +196,16 @@ def test_a_suspended_stock_keeps_its_last_close_and_defers_the_sell():
                              (S[3], "sell", "")]
     assert result.positions[1] == Position(S[1], approx(shares), 0.0, approx(shares * 1010), True)
     assert result.value == approx(shares * 1000 * STOCK_OUT)
+
+
+@pytest.mark.parametrize("rows, actions, reason", [
+    ({PRE: (0.0, 0.0), S[0]: (100, 100)}, [], "前一日收盤無效"),
+    ({PRE: (float("nan"), float("nan")), S[0]: (150, 150)}, [], "前一日收盤無效"),
+    (line(100, 100), [Action(S[0], "split", share_factor=0.0)], "公司行動的數值無效"),
+])
+def test_an_invalid_previous_close_or_action_is_not_evaluated(rows, actions, reason):
+    result = run(single(), {"0050.TW": rows}, days=1, actions={"0050.TW": actions})
+    assert result.status == "not_evaluated" and reason in result.not_evaluated
 
 
 def test_failed_actions_stale_bars_and_a_bad_reference_are_not_evaluated():
@@ -210,6 +244,23 @@ def test_a_split_scales_the_shares_and_leaves_the_price_line_untouched():
     assert kinds(tripped)[-1] == (S[2], "exit_signal", "觸及失效線")  # adjusted 24.5 × 4 = 98 ≤ 99
 
 
+def test_an_action_on_the_start_session_adjusts_the_line_but_not_the_shares_bought_that_open():
+    rows = {PRE: (100, 100), S[0]: (97, 97), S[1]: (97, 98)}
+    result = run(single(stop=98), {"0050.TW": rows}, days=2,
+                 actions={"0050.TW": [Action(S[0], "cash_dividend", cash=3.0)]})
+    assert kinds(result) == [(S[0], "buy", "")]  # adjusted 97 × 100 / 97 = 100 > 98, and no dividend is paid
+    assert result.value == approx(UNIT_CASH / (97 * (1 + F)) * 98)
+
+
+def test_same_day_cash_and_stock_dividends_apply_cash_first_and_keep_the_value():
+    actions = [Action(S[1], "stock_dividend", share_factor=1.1), Action(S[1], "cash_dividend", cash=10.0)]
+    result = run(single("2330.TW", stress="tw_stock", stop=800), {"2330.TW": line(1000, 1000) | {S[1]: (900, 900)}},
+                 days=2, actions={"2330.TW": actions})
+    shares = UNIT_CASH / (1000 * (1 + F))
+    assert result.positions[1] == Position(S[1], approx(1.1 * shares), approx(10 * shares), approx(1.1 * shares * 900))
+    assert result.value == approx(shares * 1000)
+
+
 def test_stock_dividend_and_reduction_change_the_share_count():
     stock = run(single("2330.TW", stress="tw_stock", stop=800), {"2330.TW": line(1000, 1000) | {S[1]: (909.1, 910)}},
                 days=2, actions={"2330.TW": [Action(S[1], "stock_dividend", share_factor=1.1)]})
@@ -232,12 +283,12 @@ DCA = {"id": "O-20270101-dca", "ledger": "verified", "template": "dca", "source"
 def test_dca_invests_on_the_start_and_each_month_and_adds_dividends_next_month():
     days = [date(2027, 1, 27), date(2027, 1, 28), date(2027, 1, 29), date(2027, 2, 1), date(2027, 2, 2)]
     rows = {date(2027, 1, 26): (100, 100), days[0]: (100, 100), days[1]: (98, 98), days[2]: (98, 98),
-            days[3]: lock(107.8), days[4]: (107.8, 108)}
+            days[3]: lock(107.8), days[4]: (109, 108)}
     result = run(DCA, {"0050.TW": rows}, days=5, sessions=days,
                  actions={"0050.TW": [Action(days[1], "cash_dividend", cash=2.0)]})
     first = DCA_CONTRIBUTION / (100 * (1 + F))
     second_cash = DCA_CONTRIBUTION + 2 * first
-    second = second_cash / (107.8 * (1 + F))
+    second = second_cash / (109 * (1 + F))
     assert kinds(result) == [(days[0], "contribution", ""), (days[0], "buy", ""), (days[1], "cash_dividend", ""),
                              (days[3], "contribution", ""), (days[3], "deferred", "一字鎖死"), (days[4], "buy", "")]
     assert result.events[-1].cash == approx(-second_cash)
@@ -263,6 +314,35 @@ def test_benchmarks_pay_the_same_costs_on_the_same_days():
     assert (market.name, market.value) == ("0050.TW", approx(UNIT_CASH / (101 * (1 + F)) * 103 * ETF_OUT))
     assert (hold.name, hold.value) == ("hold:2330.TW", approx(UNIT_CASH / (1000 * (1 + F)) * 890 * STOCK_OUT))
     assert hold.ret == approx(hold.value / UNIT_CASH - 1)
+
+
+def test_a_benchmark_suspended_on_the_exit_day_sells_at_its_next_bar():
+    order = single("2330.TW", stress="tw_stock", stop=950)
+    data = {"2330.TW": line(1000, 1000, 940, 950, 960),
+            "0050.TW": {PRE: (100, 100), S[0]: (100, 101), S[1]: (101, 102), S[3]: (105, 106)}}
+    result = run(order, data, days=4)
+    assert kinds(result)[-1] == (S[2], "sell", "")
+    assert result.benchmarks[0].value == approx(UNIT_CASH / (100 * (1 + F)) * 105 * ETF_OUT)
+
+
+def test_two_times_etf_holds_itself_and_a_failed_benchmark_is_not_evaluated_alone():
+    data = {"00631L.TW": line(20, 20, 21)}
+    result = run(single("00631L.TW", stress="tw_2x_etf"), data, days=2,
+                 actions={"0050.TW": CorporateActionsUnavailable("402")})
+    assert result.status == "holding" and result.value == approx(UNIT_CASH / (20 * (1 + F)) * 21)
+    market, hold = result.benchmarks
+    assert "公司行動查不到" in market.not_evaluated and market.value is None
+    assert (hold.name, hold.value) == ("hold:00631L.TW", approx(result.value))
+
+
+def test_contract_violations_raise_and_repeated_sessions_count_once():
+    with pytest.raises(ValueError, match="can_enter 要回傳"):
+        run(single(), {}, days=1, can_enter=lambda order, day: Gate("allow"))
+    with pytest.raises(ValueError, match="dca 沒有 close_event"):
+        run(DCA, {}, days=1, close_session=S[0])
+    twice = run(single(max_horizon_sessions=2), {"0050.TW": line(100, 100, 100, 100)}, days=3,
+                sessions=[S[0], S[0], S[1], S[2]])
+    assert kinds(twice) == [(S[0], "buy", ""), (S[1], "exit_signal", "到期"), (S[2], "sell", "")]
 
 
 def test_an_index_etf_order_has_only_the_market_benchmark_and_none_before_entry():

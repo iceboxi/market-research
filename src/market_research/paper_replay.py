@@ -24,6 +24,7 @@ SELL_FEE = BUY_FEE
 ETF_SELL_TAX, STOCK_SELL_TAX = 0.001, 0.003
 GAP_TOLERANCE = 0.01  # a move this far past the price limit that the actions do not explain is not priced
 HOLD_BENCHMARK_CLASSES = {"tw_stock", "tw_2x_etf"}
+GATE_ACTIONS = {"enter", "defer", "reject"}
 
 
 @dataclass(frozen=True)
@@ -143,8 +144,14 @@ class _Series:
             if here:
                 self.problem = (day, f"{self.symbol} {day} 有公司行動，但沒有前一日收盤可以調整")
             return None
+        if not math.isfinite(prev_close) or prev_close <= 0:
+            self.problem = (day, f"{self.symbol} {day} 前一日收盤無效")
+            return None
         reference = prev_close
         for action in here:
+            if not (math.isfinite(action.cash) and math.isfinite(action.share_factor) and action.share_factor > 0):
+                self.problem = (day, f"{self.symbol} {day} 公司行動的數值無效：{action}")
+                return None
             reference = (reference - action.cash) / action.share_factor
             if not math.isfinite(reference) or reference <= 0:
                 self.problem = (day, f"{self.symbol} {day} 公司行動調整後的參考價 ≤ 0")
@@ -234,7 +241,7 @@ def _replay_dca(run: _Replay) -> OrderResult:
         market = shares * last_close if shares else 0.0
         run.positions.append(Position(day, shares, free + pending, market, bar is None))
     value = run.positions[-1].market_value + run.positions[-1].cash
-    benchmark = _leg(run, TW_BENCHMARK, TW_BENCHMARK, buys, None, run.sessions[-1], reinvest=True)
+    benchmark = _leg(run, TW_BENCHMARK, TW_BENCHMARK, buys, None, reinvest=True)
     return run.result("holding" if shares else "waiting", invested, value, [benchmark])
 
 
@@ -274,6 +281,8 @@ def _replay_single(run: _Replay, can_enter, close_session) -> OrderResult:
                 run.events.append(Event(day, "exit_signal", reason="提前平倉"))
         if state == "pending_buy":
             gate = can_enter(order, day)
+            if gate.action not in GATE_ACTIONS:
+                raise ValueError(f"can_enter 要回傳 {sorted(GATE_ACTIONS)} 之一，收到 {gate.action!r}")
             if gate.action == "reject":
                 state = not_entered(day, gate.reason)
             elif gate.action == "defer":
@@ -327,25 +336,24 @@ def _replay_single(run: _Replay, can_enter, close_session) -> OrderResult:
     if fill_day is None:
         return run.result(status, invested, None)
     last = run.positions[-1]
-    through = exit_day or last.date
-    benchmarks = [_leg(run, TW_BENCHMARK, TW_BENCHMARK, [(fill_day, UNIT_CASH)], exit_day, through, reinvest=False)]
+    benchmarks = [_leg(run, TW_BENCHMARK, TW_BENCHMARK, [(fill_day, UNIT_CASH)], exit_day, reinvest=False)]
     if order["stress_class"] in HOLD_BENCHMARK_CLASSES:
         symbol = order["trade_symbol"]
-        benchmarks.append(_leg(run, f"hold:{symbol}", symbol, [(run.start, UNIT_CASH)], exit_day, through,
-                               reinvest=False))
+        benchmarks.append(_leg(run, f"hold:{symbol}", symbol, [(run.start, UNIT_CASH)], exit_day, reinvest=False))
     return run.result(status, invested, last.market_value + last.cash, benchmarks)
 
 
-def _leg(run: _Replay, name, symbol, buys, sell_day, through, reinvest) -> BenchmarkResult:
+def _leg(run: _Replay, name, symbol, buys, sell_day, reinvest) -> BenchmarkResult:
     """Buy `symbol` at the open of each (day, amount) and sell all at `sell_day`'s open; locks are ignored.
 
-    Dividends wait for the next buy when `reinvest` (the dca rule), otherwise they stay as cash.
+    A day without a bar moves the trade to the next bar. Dividends wait for the next buy when
+    `reinvest` (the dca rule), otherwise they stay as cash.
     """
     series = run.series(symbol, buys[0][0])
     tax = ETF_SELL_TAX if is_etf(symbol) else STOCK_SELL_TAX
     shares = cash = free = pending = invested = 0.0
     last_close, queue = None, list(buys)
-    for day in (s for s in run.sessions if buys[0][0] <= s <= through):
+    for day in (s for s in run.sessions if s >= buys[0][0]):
         problem = series.failed_by(day)
         if problem:
             return BenchmarkResult(name, symbol, invested, not_evaluated=problem)
@@ -379,11 +387,13 @@ def replay_order(order: dict, start: date, sessions: Sequence[date], bars: Mappi
     order and its benchmarks use, from a few sessions before `start`; TAIEX takes []. `close_session`
     is when a close_event takes effect (`start_session` of its First seen).
     """
-    sessions = sorted(s for s in sessions if s >= start)
+    sessions = sorted({s for s in sessions if s >= start})
     if not sessions or sessions[0] != start:
         raise ValueError(f"sessions 要從起算日 {start} 開始")
     run = _Replay(order, start, sessions, bars, actions)
     if order["template"] == "dca":
+        if close_session is not None:
+            raise ValueError(f"{order['id']}: dca 沒有 close_event")
         return _replay_dca(run)
     return _replay_single(run, can_enter, close_session)
 

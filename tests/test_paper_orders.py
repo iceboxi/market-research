@@ -126,6 +126,7 @@ def test_valid_orders_and_resume_load(knowledge):
     (changed(DCA, "entry", {"kind": "next_open"}), "dca 每月第一個交易日開盤投入"),
     (changed(DCA, "signal_symbol", "TAIEX"), "signal_symbol 要和 trade_symbol 相同"),
     (changed(DCA, "ledger", "experimental"), "experimental 帳本只收 template: single_leg"),
+    (changed(DCA, "close_event", {"reason": "停止定期定額"}), "dca 沒有提前平倉"),
 ])
 def test_malformed_order_names_the_fix(knowledge, order, message):
     with pytest.raises(PaperOrderError, match=re.escape(message)):
@@ -343,18 +344,18 @@ def _commit(repo, orders, message):
 @pytest.fixture
 def repo(tmp_path, knowledge):
     _git(tmp_path, "init", "-b", "main")
-    _commit(tmp_path, [DCA], "register")
+    _commit(tmp_path, [SINGLE], "register")
     _git(tmp_path, "switch", "-c", "feat")
     return tmp_path
 
 
 def test_guard_script_compares_the_branch_with_its_merge_base(repo):
-    _commit(repo, [changed(DCA, "trade_symbol", "006208.TW") | {"signal_symbol": "006208.TW"}], "edit")
+    _commit(repo, [changed(SINGLE, "trade_symbol", "006208.TW")], "edit")
     violations, compared = run_guard(repo, "main")
-    assert violations == [f"{DCA['id']}: 已登記的單不能改 ['signal_symbol', 'trade_symbol']；改進出場條件要新開一張單"]
+    assert violations == [f"{SINGLE['id']}: 已登記的單不能改 ['trade_symbol']；改進出場條件要新開一張單"]
     assert compared.startswith("防刪改檢查：merge-base(main, HEAD) ")
     assert "base 1 張單、0 筆 resume，HEAD 1 張單" in compared
-    _commit(repo, [changed(DCA, "close_event", {"reason": "提前結束"})], "close")
+    _commit(repo, [changed(SINGLE, "close_event", {"reason": "提前結束"})], "close")
     assert run_guard(repo, "main")[0] == []
 
 
