@@ -164,6 +164,9 @@ def test_the_workflow_runs_the_paper_step_without_new_writes_and_never_blocks_th
     paper = steps[names.index("Replay paper orders")]
     assert "scripts.paper_ledger --out output" in paper["run"] and paper["if"] == "always()"
     assert "env" not in paper  # no token: the run reads public sources only
-    assert names.index("Replay paper orders") < names.index("Build knowledge site")
-    assert "--paper output/paper.json" in steps[names.index("Build knowledge site")]["run"]
+    sync, build = steps[names.index("Sync prediction review Issue and scorecard page")], steps[names.index("Build knowledge site")]
+    assert names.index(sync["name"]) < names.index("Replay paper orders") < names.index("Build knowledge site")
+    assert "--paper output/paper.json" in build["run"] and build["if"] == "always()"
+    assert steps[names.index("Upload knowledge site for Pages")]["if"].startswith("always()")
+    assert workflow["jobs"]["pages"]["if"].startswith("always()")
     assert set(workflow["jobs"]) == {"build", "pages"}
