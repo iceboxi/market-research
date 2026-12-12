@@ -381,6 +381,8 @@ def hold_benchmark(symbol: str, start: date, sessions: Sequence[date], bars: Map
     """`amount` of `symbol` bought at `start`'s open and held through the last of `sessions`, priced like an
     order's benchmark leg; cash dividends stay as cash."""
     sessions = sorted({s for s in sessions if s >= start})
+    if not sessions or sessions[0] != start:
+        raise ValueError(f"sessions 要從起算日 {start} 開始")
     run = _Replay({"id": f"hold:{symbol}", "trade_symbol": None}, start, sessions, bars, actions)
     return _leg(run, symbol, symbol, [(start, amount)], None, reinvest=False)
 

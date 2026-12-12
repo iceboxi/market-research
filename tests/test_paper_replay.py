@@ -395,3 +395,5 @@ def test_hold_benchmark_ignores_locks_waits_out_a_suspension_and_keeps_dividends
     paid = hold(line(100, 100, 98), days=2, actions=[Action(S[1], "cash_dividend", cash=2.0)])
     assert paid.value == approx(UNIT_CASH / (100 * (1 + F)) * 100)
     assert "日線只到" in hold({PRE: (100, 100)}, days=1).not_evaluated
+    with pytest.raises(ValueError, match="sessions 要從起算日"):
+        hold_benchmark("0050.TW", S[1], [S[0]], {}, {})
