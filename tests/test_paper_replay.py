@@ -6,7 +6,8 @@ import pytest
 from pytest import approx
 
 from market_research.corporate_actions import Action, CorporateActionsUnavailable
-from market_research.paper_replay import DCA_CONTRIBUTION, UNIT_CASH, Event, Gate, Position, replay_order
+from market_research.paper_replay import (DCA_CONTRIBUTION, UNIT_CASH, Event, Gate, Position, hold_benchmark,
+                                          replay_order)
 
 F = 0.001425
 ETF_OUT, STOCK_OUT = 1 - F - 0.001, 1 - F - 0.003
@@ -382,3 +383,17 @@ def test_dropping_later_bars_and_actions_leaves_earlier_events_unchanged(order):
                              cut_actions)
         assert [e for e in early.events if e.date <= day] == [e for e in full.events if e.date <= day], day
         assert [p for p in early.positions if p.date <= day] == [p for p in full.positions if p.date <= day], day
+
+
+def test_hold_benchmark_ignores_locks_waits_out_a_suspension_and_keeps_dividends_as_cash():
+    def hold(rows, days, actions=()):
+        return hold_benchmark("0050.TW", S[0], S[:days], {"0050.TW": frame(rows)}, {"0050.TW": list(actions)})
+    locked = hold({PRE: (100, 100), S[0]: lock(110), S[1]: (110, 112)}, days=2)
+    assert locked.value == approx(UNIT_CASH / (110 * (1 + F)) * 112)
+    suspended = hold({PRE: (100, 100), S[1]: (101, 102)}, days=2)
+    assert suspended.value == approx(UNIT_CASH / (101 * (1 + F)) * 102)
+    paid = hold(line(100, 100, 98), days=2, actions=[Action(S[1], "cash_dividend", cash=2.0)])
+    assert paid.value == approx(UNIT_CASH / (100 * (1 + F)) * 100)
+    assert "日線只到" in hold({PRE: (100, 100)}, days=1).not_evaluated
+    with pytest.raises(ValueError, match="sessions 要從起算日"):
+        hold_benchmark("0050.TW", S[1], [S[0]], {}, {})
