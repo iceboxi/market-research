@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # First seen of each prediction comes from main's history.
+          # First seen of each prediction and paper order comes from main's history.
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - run: uv python install 3.12
@@ -54,6 +54,20 @@ jobs:
             then "（備援；證交所：\(.value.fallback_reason)）" else "" end)"] | join(" "))' \
             output/prediction_review_receipt.json >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
+      - name: Replay paper orders
+        id: paper
+        # #255: reads official bars and anonymous FinMind only. Like dashboard.json, a failure leaves
+        # the paper page at 資料未更新 and never stops the site or the #192 sync.
+        if: always()
+        run: |
+          set +e
+          uv run --no-sync python -m scripts.paper_ledger --out output
+          status=$?
+          set -e
+          jq -r '"模擬單：\(.status) 評估日=\(.as_of // "-") 單=\(.orders // "-") \(.error_type // "") \(.reason // "")"' \
+            output/paper_receipt.json >> "$GITHUB_STEP_SUMMARY" || true
+          jq -r '.lines[]?' output/paper_receipt.json >> "$GITHUB_STEP_SUMMARY" || true
+          exit $status
       - name: Build knowledge site
         id: site
         if: always()
@@ -66,14 +80,17 @@ jobs:
           <title>Market Research 知識庫</title>
           <a href="knowledge/">知識庫</a>
           HTML
-          # dashboard.json is optional: without it the overview and predictions page degrade (#211).
+          # dashboard.json and paper.json are optional: without them the pages degrade (#211, #255).
           uv run --no-sync python -m scripts.build_knowledge_site --src knowledge \
-            --out _site/knowledge --dashboard output/dashboard.json
+            --out _site/knowledge --dashboard output/dashboard.json --paper output/paper.json
           # Published for the dashboard pages (#211); never written back to the repository.
           if [ -f output/dashboard.json ]; then
             cp output/dashboard.json _site/knowledge/dashboard.json
           else
             echo "dashboard.json 沒有產生，總覽資料未更新（#211）" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ ! -f output/paper.json ]; then
+            echo "paper.json 沒有產生，模擬單頁顯示資料未更新（#255）" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Upload knowledge site for Pages

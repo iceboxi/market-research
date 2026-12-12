@@ -92,6 +92,7 @@ class OrderEntry:
     reason: str
     edited: bool
     deleted: bool
+    order: dict  # the First seen version, whose levels the replay used
     result: OrderResult | None
 
 
@@ -174,7 +175,7 @@ def _entry(order: _Order) -> OrderEntry:
         status = result.status
         reason = result.not_evaluated or next((e.reason for e in result.events if e.kind == "not_entered"), "")
     return OrderEntry(order.id, order.entry["ledger"], order.entry["template"], order.entry["trade_symbol"],
-                      order.first_seen, order.start, status, reason, order.edited, order.deleted, result)
+                      order.first_seen, order.start, status, reason, order.edited, order.deleted, order.entry, result)
 
 
 def _value_on(result: OrderResult, day: date) -> float | None:

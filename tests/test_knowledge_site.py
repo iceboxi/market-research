@@ -110,7 +110,8 @@ def test_build_writes_the_overview_first_and_moves_readme_to_the_guide(tmp_path:
     (src / "method-x.md").write_text("# 方法：X\n\n內容\n", encoding="utf-8")
     written = build_knowledge_site(src, tmp_path / "out", sha="abcdef1234",
                                    generated=datetime(2026, 11, 6, 1, 0, tzinfo=timezone.utc))
-    assert [p.name for p in written] == ["index.html", "predictions.html", "guide.html", "memory.html", "method-x.html"]
+    assert [p.name for p in written] == ["index.html", "predictions.html", "paper.html", "guide.html", "memory.html",
+                                         "method-x.html"]
     guide = (tmp_path / "out" / "guide.html").read_text(encoding="utf-8")
     page = (tmp_path / "out" / "memory.html").read_text(encoding="utf-8")
     method = (tmp_path / "out" / "method-x.html").read_text(encoding="utf-8")

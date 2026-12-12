@@ -399,8 +399,9 @@ def todo_html(data: dict | None) -> str:
 
 
 def overview_html(dashboards: dict[str, dict], data: dict | None, ledger: dict[str, dict],
-                  pages: dict[str, str], references: list[tuple[str, str]]) -> str:
-    """`pages` maps a topic file name to (href, title) text; `references` lists (href, title)."""
+                  pages: dict[str, str], references: list[tuple[str, str]], paper: str = "") -> str:
+    """`pages` maps a topic file name to (href, title) text; `references` lists (href, title); `paper` is
+    the 模擬單 panel."""
     now = latest(data, INDEX)
     stats = []
     if now:
@@ -446,6 +447,7 @@ def overview_html(dashboards: dict[str, dict], data: dict | None, ledger: dict[s
 <section class="panel"><div class="panel-head"><h2>最近判定</h2></div>{f'<ul class="recent">{recent}</ul>' if recent else ('<p class="sub">判定資料沒有更新。</p>' if data is None or source_warning(data) else '<p class="sub">還沒有判定的預測。</p>')}</section>
 <section class="panel"><div class="panel-head"><h2>成績</h2></div>{scorecard_html(data)}</section>
 </div>
+{paper}
 <section class="panel refs"><div class="panel-head"><h2>參考</h2></div><ul>{refs}</ul></section>
 """
 
