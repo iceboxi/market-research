@@ -340,6 +340,21 @@ def render_topic(text: str, link: Callable[[str], str], panel: str = "") -> tupl
     return head + "\n" + "\n".join(parts), title
 
 
+def render_source(name: str, text: str, link: Callable[[str], str], panel: str = "") -> tuple[str, str]:
+    """(body HTML, title) of the page for `knowledge/<name>`: the guide or a topic page."""
+    _, body_text = split_frontmatter(text)
+    if name == INDEX_SOURCE:
+        body, _ = render_markdown(body_text, link)
+        return body, "寫法"
+    return render_topic(body_text, link, panel)
+
+
+def page_anchors(name: str, text: str) -> set[str]:
+    """The heading ids the published page for `knowledge/<name>` carries."""
+    body, _ = render_source(name, text, lambda target: target)
+    return {html.unescape(anchor) for anchor in re.findall(r'<h[1-6] id="([^"]*)"', body)}
+
+
 def _nav(main: list[tuple[str, str]], reference: list[tuple[str, str]], current: str) -> str:
     def a(href, title):
         return f'<a href="{_e(href)}" aria-current="{"page" if href == current else "false"}">{_e(title)}</a>'
@@ -423,13 +438,8 @@ def build_knowledge_site(src_dir: Path, out_dir: Path, *, repo_url: str = DEFAUL
     blob = f"{repo_url.rstrip('/')}/blob/main/knowledge/"
     rendered = {}
     for name, text in texts.items():
-        _, body_text = split_frontmatter(text)
-        if name == INDEX_SOURCE:
-            body, title = render_markdown(body_text, link)
-            title = "寫法"
-        else:
-            panel = status_panel(dashboards[name], data) if name in dashboards else ""
-            body, title = render_topic(body_text, link, panel)
+        panel = status_panel(dashboards[name], data) if name in dashboards else ""
+        body, title = render_source(name, text, link, panel)
         rendered[name] = (link(name), body, title or Path(name).stem)
     topics = [(rendered[n][0], rendered[n][2]) for n in sorted(dashboards)]
     reference = [(rendered[n][0], rendered[n][2]) for n in sorted(rendered) if n not in dashboards and n != INDEX_SOURCE]
