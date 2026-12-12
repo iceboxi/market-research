@@ -1,8 +1,9 @@
-"""Replay of one paper order (#218, #254): fills, holdings and benchmarks from raw daily bars and actions.
+"""Replay of one paper order (#218, #254, #252): fills, holdings and benchmarks from raw daily bars and actions.
 
 Invariant: what happens on session t uses only bars and actions dated on or before t, and every fill is
 at an open after the close that decided it. A move the actions do not explain, missing actions or stale
-bars end the replay at that session as not_evaluated instead of guessing a price.
+bars end the replay at that session as not_evaluated instead of guessing a price. A US order runs on
+NYSE sessions in US dollars: no costs, no price limits, and only splits move its level lines.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import pandas as pd
 
 from market_research.corporate_actions import Action
 from market_research.exposure_backtest import fillable_bar, limit_pct
-from market_research.paper_orders import STRESS_CLASSES, TW_BENCHMARK, TW_SYMBOL
+from market_research.paper_orders import STRESS_CLASSES, TW_BENCHMARK, TW_SYMBOL, US_BENCHMARK, market_of
 from market_research.rule_backtest import BUY_FEE
 
 UNIT_CASH = 100_000.0
@@ -23,8 +24,24 @@ DCA_CONTRIBUTION = 10_000.0
 SELL_FEE = BUY_FEE
 ETF_SELL_TAX, STOCK_SELL_TAX = 0.001, 0.003
 GAP_TOLERANCE = 0.01  # a move this far past the price limit that the actions do not explain is not priced
-HOLD_BENCHMARK_CLASSES = {"tw_stock", "tw_2x_etf"}
+HOLD_BENCHMARK_CLASSES = {"tw_stock", "tw_2x_etf", "us_stock"}
 GATE_ACTIONS = {"enter", "defer", "reject"}
+
+
+@dataclass(frozen=True)
+class MarketRules:
+    buy_fee: float
+    sell_fee: float
+    limits: bool  # TW price limits: a one-price lock defers the fill and an unexplained gap is not priced
+    dividends_move_levels: bool  # #218: US level lines use prices without dividend adjustment
+
+
+MARKETS = {"tw": MarketRules(BUY_FEE, SELL_FEE, limits=True, dividends_move_levels=True),
+           "us": MarketRules(0.0, 0.0, limits=False, dividends_move_levels=False)}
+
+
+def sell_tax(symbol: str, etf: bool) -> float:
+    return 0.0 if market_of(symbol) == "us" else ETF_SELL_TAX if etf else STOCK_SELL_TAX
 
 
 @dataclass(frozen=True)
@@ -106,6 +123,7 @@ class _Series:
 
     def __init__(self, symbol: str, frame, actions, start: date, sessions: Sequence[date], leveraged: bool):
         self.symbol, self.leveraged, self.bars = symbol, leveraged, {}
+        self.rules = MARKETS[market_of(symbol)]
         self.problem: tuple[date, str] | None = None
         if isinstance(actions, Exception):
             self.problem = (start, f"{symbol} 公司行動查不到：{actions}")
@@ -127,7 +145,8 @@ class _Series:
             if self.problem:
                 return
             if here:
-                adjust *= prev_close / reference
+                adjust *= (prev_close / reference if self.rules.dividends_move_levels
+                           else math.prod(action.share_factor for action in here))
             self.bars[day] = _Bar(*prices, here, reference, adjust)
             prev_day, prev_close = day, prices[3]
         later = [s for s in sessions if prev_day is None or s > prev_day]
@@ -156,6 +175,8 @@ class _Series:
             if not math.isfinite(reference) or reference <= 0:
                 self.problem = (day, f"{self.symbol} {day} 公司行動調整後的參考價 ≤ 0")
                 return None
+        if not self.rules.limits:
+            return reference
         bound = limit_pct(day.isoformat(), self.leveraged) / 100 + GAP_TOLERANCE
         if max(abs(x / reference - 1) for x in prices) > bound:
             self.problem = (day, f"{self.symbol} {day} 價格相對參考價 {reference:.2f} 變動超過 {bound:.0%}"
@@ -166,6 +187,8 @@ class _Series:
         return self.problem[1] if self.problem and self.problem[0] <= day else None
 
     def fillable(self, bar: _Bar, day: date, side: str) -> bool:
+        if not self.rules.limits:
+            return True
         reference = bar.reference if bar.reference is not None else math.nan
         return fillable_bar(bar.open, bar.high, bar.low, bar.close, reference, day.isoformat(), side, self.leveraged)
 
@@ -253,7 +276,8 @@ def _signal_close(signal: _Series, day: date) -> float | None:
 def _replay_single(run: _Replay, can_enter, close_session) -> OrderResult:
     order, entry, exit_ = run.order, run.order["entry"], run.order["exit"]
     trade, signal = run.series(order["trade_symbol"]), run.series(order["signal_symbol"])
-    tax = ETF_SELL_TAX if STRESS_CLASSES[order["stress_class"]].etf else STOCK_SELL_TAX
+    rules = MARKETS[market_of(order["trade_symbol"])]
+    tax = sell_tax(order["trade_symbol"], STRESS_CLASSES[order["stress_class"]].etf)
     state = "pending_buy" if entry["kind"] == "next_open" else "waiting"
     shares = cash = invested = 0.0
     waited = held = 0
@@ -292,7 +316,7 @@ def _replay_single(run: _Replay, can_enter, close_session) -> OrderResult:
             elif not trade.fillable(bar, day, "buy"):
                 run.events.append(Event(day, "deferred", reason="一字鎖死"))
             else:
-                shares, invested, state, fill_day = UNIT_CASH / (bar.open * (1 + BUY_FEE)), UNIT_CASH, "holding", day
+                shares, invested, state, fill_day = UNIT_CASH / (bar.open * (1 + rules.buy_fee)), UNIT_CASH, "holding", day
                 run.events.append(Event(day, "buy", bar.open, shares, -UNIT_CASH))
         elif state == "pending_sell":
             if bar is None:
@@ -300,7 +324,7 @@ def _replay_single(run: _Replay, can_enter, close_session) -> OrderResult:
             elif not trade.fillable(bar, day, "sell"):
                 run.events.append(Event(day, "deferred", reason="一字鎖死"))
             else:
-                proceeds = shares * bar.open * (1 - SELL_FEE - tax)
+                proceeds = shares * bar.open * (1 - rules.sell_fee - tax)
                 run.events.append(Event(day, "sell", bar.open, shares, proceeds))
                 shares, cash, state, exit_day = 0.0, cash + proceeds, "closed", day
         last_close = bar.close if bar else last_close
@@ -336,7 +360,9 @@ def _replay_single(run: _Replay, can_enter, close_session) -> OrderResult:
     if fill_day is None:
         return run.result(status, invested, None)
     last = run.positions[-1]
-    benchmarks = [_leg(run, TW_BENCHMARK, TW_BENCHMARK, [(fill_day, UNIT_CASH)], exit_day, reinvest=False)]
+    markets = ([TW_BENCHMARK] if market_of(order["trade_symbol"]) == "tw"
+               else [US_BENCHMARK] + [order["benchmark"]] * (order["benchmark"] != US_BENCHMARK))
+    benchmarks = [_leg(run, name, name, [(fill_day, UNIT_CASH)], exit_day, reinvest=False) for name in markets]
     if order["stress_class"] in HOLD_BENCHMARK_CLASSES:
         symbol = order["trade_symbol"]
         benchmarks.append(_leg(run, f"hold:{symbol}", symbol, [(run.start, UNIT_CASH)], exit_day, reinvest=False))
@@ -350,7 +376,7 @@ def _leg(run: _Replay, name, symbol, buys, sell_day, reinvest) -> BenchmarkResul
     `reinvest` (the dca rule), otherwise they stay as cash.
     """
     series = run.series(symbol, buys[0][0])
-    tax = ETF_SELL_TAX if is_etf(symbol) else STOCK_SELL_TAX
+    rules, tax = MARKETS[market_of(symbol)], sell_tax(symbol, is_etf(symbol))
     shares = cash = free = pending = invested = 0.0
     last_close, queue = None, list(buys)
     for day in (s for s in run.sessions if s >= buys[0][0]):
@@ -366,9 +392,9 @@ def _leg(run: _Replay, name, symbol, buys, sell_day, reinvest) -> BenchmarkResul
             pending, invested = pending + amount + (free if reinvest else 0.0), invested + amount
             free = 0.0 if reinvest else free
         if bar and pending > 0:
-            shares, pending = shares + pending / (bar.open * (1 + BUY_FEE)), 0.0
+            shares, pending = shares + pending / (bar.open * (1 + rules.buy_fee)), 0.0
         if bar and sell_day is not None and day >= sell_day and shares:
-            cash, shares = cash + shares * bar.open * (1 - SELL_FEE - tax), 0.0
+            cash, shares = cash + shares * bar.open * (1 - rules.sell_fee - tax), 0.0
         last_close = bar.close if bar else last_close
         if sell_day is not None and day >= sell_day and not shares and not pending:
             break
@@ -393,7 +419,7 @@ def replay_order(order: dict, start: date, sessions: Sequence[date], bars: Mappi
                  close_session: date | None = None) -> OrderResult:
     """Replay one order (its First seen version) from `start` through the last of `sessions`.
 
-    `sessions` are the market's sessions; a symbol without a bar on one that has later bars is
+    `sessions` are the order's market sessions (XNYS for a US order); a symbol without a bar on one that has later bars is
     suspended, a symbol whose bars stop early is stale. `bars` and `actions` hold every symbol the
     order and its benchmarks use, from a few sessions before `start`; TAIEX takes []. `close_session`
     is when a close_event takes effect (`start_session` of its First seen).

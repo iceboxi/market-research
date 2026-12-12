@@ -1,13 +1,16 @@
-"""Paper ledgers (#218, #251): orders combined into the verified (dca) and experimental ledgers.
+"""Paper ledgers (#218, #251, #252): orders combined into the verified (dca) and experimental ledgers.
 
-Invariant: an entry on session t is judged on the ledger at t−1's close plus the orders already filled
-on t (earlier First seen, then id), and every order counts in its First seen version, deleted or edited
-ones included. A ledger day with a holding order that cannot be priced is not_evaluated, never zero.
+Invariant: an entry is judged on the ledger at the last TW close before its open plus the orders filled
+since (earlier moment, First seen, then id), and every order counts in its First seen version, deleted or
+edited ones included. A ledger day with a holding order that cannot be priced is not_evaluated, never zero.
+The ledgers run on TW sessions in NT$; a US order counts from its last NYSE close before that TW close,
+at TWD=X of that day.
 """
 from __future__ import annotations
 
 import calendar
 from dataclasses import dataclass, fields, is_dataclass
+from bisect import bisect_left
 from datetime import date, datetime
 import heapq
 import math
@@ -16,7 +19,7 @@ from typing import Callable, Mapping, Sequence
 import pandas as pd
 
 from market_research.corporate_actions import Action
-from market_research.paper_orders import TW_BENCHMARK, PaperBook, start_session, stress_loss
+from market_research.paper_orders import TW_BENCHMARK, PaperBook, market_of, start_session, stress_loss
 from market_research.paper_replay import UNIT_CASH, Gate, OrderResult, always_enter, hold_benchmark, replay_order
 from market_research.rule_backtest import xirr
 
@@ -28,6 +31,12 @@ MAX_UNITS_PER_SYMBOL = 2
 HALT_DRAWDOWN = -0.50
 ANNUALIZE_AFTER_DAYS = 180
 CONCLUDE_AFTER_MONTHS, CONCLUDE_AFTER_SETTLED = 6, 10
+
+# One date's events in Taipei time order: an NYSE session opens after the TW close of the same date and
+# closes before the next TW open, so (date, phase) orders every fill and every ledger close.
+TW_OPEN, TW_CLOSE, US_OPEN, US_CLOSE = range(4)
+OPEN_PHASE = {"tw": TW_OPEN, "us": US_OPEN}
+BEFORE_ALL = (date.min, TW_OPEN)
 
 ResultsFn = Callable[[dict, date, Callable[[dict, date], Gate], "date | None"], OrderResult]
 BenchmarkFn = Callable[[date, date], float | None]  # (start, as_of) → 0050 buy-and-hold return
@@ -126,6 +135,7 @@ def _plain(value):
 class _Order:
     id: str
     entry: dict
+    market: str
     first_seen: datetime
     start: date | None
     close_session: date | None
@@ -134,28 +144,30 @@ class _Order:
     result: OrderResult | None = None
 
 
-def _effective(first_seen: datetime, sessions: Sequence[date], closed_sessions) -> date | None:
+def _effective(first_seen: datetime, sessions: Sequence[date], closed_sessions, market: str = "tw") -> date | None:
     """The session a record merged at `first_seen` takes effect, or None when that is after the last one."""
-    day = start_session(first_seen, closed_sessions)
-    if day > sessions[-1]:
+    day = start_session(first_seen, closed_sessions, market)
+    if not sessions or day > sessions[-1]:
         return None
     if day not in sessions:
         raise ValueError(f"{day} 不在 sessions 裡：sessions 和 closed_sessions 要用同一份交易日曆")
     return day
 
 
-def _orders(book: PaperBook, history: dict, sessions: Sequence[date], closed_sessions) -> list[_Order]:
+def _orders(book: PaperBook, history: dict, calendars: dict[str, Sequence[date]], closed_sessions) -> list[_Order]:
     current = {order["id"]: order for order in book.orders}
     orders = []
     for oid, record in sorted(history.items(), key=lambda item: (item[1]["first_seen"], item[0])):
         if record["section"] != "orders":
             continue
         entry, now = record["entry"], current.get(oid)
+        market = market_of(entry["trade_symbol"])
+        sessions, closed = calendars[market], closed_sessions if market == "tw" else ()
         close = record["field_first_seen"].get("close_event")
         orders.append(_Order(
-            oid, entry, record["first_seen"],
-            _effective(record["first_seen"], sessions, closed_sessions),
-            _effective(close["first_seen"], sessions, closed_sessions) if close else None,
+            oid, entry, market, record["first_seen"],
+            _effective(record["first_seen"], sessions, closed, market),
+            _effective(close["first_seen"], sessions, closed, market) if close else None,
             edited=now is not None and (_without_close(now) != _without_close(entry)
                                         or (close is not None and now.get("close_event") != close["value"])),
             deleted=now is None,
@@ -185,48 +197,102 @@ def _value_on(result: OrderResult, day: date) -> float | None:
 
 # ---------------------------------------------------------------- experimental ledger
 
-class _Track:
-    """An order's money in its ledger: nothing before the fill, its position while held, its proceeds after.
+@dataclass(frozen=True)
+class _Clock:
+    """Where a US order stands at a TW close: its last NYSE close before it, at TWD=X of that NYSE date."""
+    us_sessions: Sequence[date]
+    fx: Mapping[date, float] | Exception | None
 
-    Dividends paid while held count in the NAV but stay with the order until it closes (#218 計價).
+    def us_before(self, day: date) -> date | None:
+        index = bisect_left(self.us_sessions, day)
+        return self.us_sessions[index - 1] if index else None
+
+    def rate(self, day: date) -> float | str:
+        if isinstance(self.fx, Exception):
+            return f"TWD=X 查不到：{self.fx}"
+        rate = (self.fx or {}).get(day)
+        return rate if rate is not None else f"TWD=X {day} 沒有匯率"
+
+
+class _Track:
+    """An order's money in its ledger, in NT$: nothing before the fill, its position while held, its proceeds after.
+
+    Dividends paid while held count in the NAV but stay with the order until it closes (#218 計價). A US
+    order's US$ amounts are worth NT$ UNIT_CASH at its fill day's TWD=X and move with TWD=X after.
     """
 
-    def __init__(self, order: _Order):
+    def __init__(self, order: _Order, clock: _Clock):
         result = order.result
-        self.order = order
+        self.order, self.clock = order, clock
         self.positions = {p.date: p for p in result.positions}
         self.fill = next((e.date for e in result.events if e.kind == "buy"), None)
         self.exit = next((e.date for e in result.events if e.kind == "sell"), None)
+        phase = OPEN_PHASE[order.market]
+        self.fill_at = (self.fill, phase) if self.fill else None
+        self.exit_at = (self.exit, phase) if self.exit else None
+
+    def filled_by(self, moment) -> bool:
+        return self.fill_at is not None and self.fill_at < moment
 
     def holding(self, day: date) -> bool:
-        return self.fill is not None and self.fill <= day and (self.exit is None or day < self.exit)
+        close = (day, TW_CLOSE)
+        return self.filled_by(close) and not (self.exit_at is not None and self.exit_at < close)
 
-    def change(self, day: date) -> tuple[float, float] | None:
-        """(NAV change, cash change) against not having the order; None when the held order has no price."""
-        if self.fill is None or day < self.fill:
+    def _twd(self, amount: float, day: date) -> float | str:
+        if self.order.market == "tw":
+            return amount
+        rate, bought = self.clock.rate(day), self.clock.rate(self.fill)
+        for value in (rate, bought):
+            if isinstance(value, str):
+                return value
+        return amount * rate / bought
+
+    def _position(self, day: date):
+        priced = day if self.order.market == "tw" else self.clock.us_before(day)
+        position = self.positions.get(priced)
+        if position is None:
+            return None, self.order.result.not_evaluated or f"沒有 {priced} 的持倉"
+        return position, priced
+
+    def market_value(self, day: date) -> float:
+        """The held position's NT$ market value at `day`'s TW close; `change(day)` must have priced it."""
+        position, priced = self._position(day)
+        return self._twd(position.market_value, priced)
+
+    def change(self, day: date) -> tuple[float, float] | str:
+        """(NAV change, cash change) against not having the order, or why the held order has no price."""
+        if not self.filled_by((day, TW_CLOSE)):
             return 0.0, 0.0
         if not self.holding(day):
-            pnl = self.order.result.value - UNIT_CASH
-            return pnl, pnl
-        position = self.positions.get(day)
+            value = self._twd(self.order.result.value, self.exit)
+            return value if isinstance(value, str) else (value - UNIT_CASH, value - UNIT_CASH)
+        position, priced = self._position(day)
         if position is None:
-            return None
-        return position.market_value + position.cash - UNIT_CASH, -UNIT_CASH
+            return priced
+        value = self._twd(position.market_value + position.cash, priced)
+        return value if isinstance(value, str) else (value - UNIT_CASH, -UNIT_CASH)
 
 
 @dataclass(frozen=True)
 class _State:
     nav: float
     cash: float
-    holdings: tuple[tuple[str, str, float], ...]  # (trade symbol, stress class, market value)
+    holdings: tuple[tuple[str, str, float], ...]  # (trade symbol, stress class, NT$ market value)
     halted: bool
+    since: tuple = BEFORE_ALL  # the TW close the state is at; fills after it are added by `decide`
     not_evaluated: str = ""
 
 
 class _Experimental:
-    def __init__(self, orders: list[_Order], sessions: Sequence[date], resume_days: dict[date, list[str]]):
-        self.orders, self.sessions, self.resume_days = orders, list(sessions), resume_days
-        self.start = min((o.start for o in orders), default=None)
+    def __init__(self, orders: list[_Order], sessions: Sequence[date], resume_days: dict[date, list[str]],
+                 clock: _Clock):
+        self.orders, self.sessions, self.resume_days, self.clock = orders, list(sessions), resume_days, clock
+        self.start = min(filter(None, (self._first_close(o) for o in orders)), default=None)
+
+    def _first_close(self, order: _Order) -> date | None:
+        """The first TW close that can include the order's fill: its start, or for a US order the next TW session."""
+        index = bisect_left(self.sessions, order.start) + (order.market == "us" and order.start in self.sessions)
+        return self.sessions[index] if index < len(self.sessions) else None
 
     def series(self, tracks: list[_Track], through: date | None = None):
         """(NavPoints from the ledger start, halts, resumes); the halt is judged on evaluated closes only.
@@ -244,9 +310,9 @@ class _Experimental:
                 if halted:
                     halted, high = False, None
             changes = [track.change(day) for track in tracks]
-            stuck = [track.order for track, change in zip(tracks, changes) if change is None]
+            stuck = [(track.order, change) for track, change in zip(tracks, changes) if isinstance(change, str)]
             if stuck:
-                reason = "；".join(f"{o.id}：{o.result.not_evaluated or '沒有這天的持倉'}" for o in stuck)
+                reason = "；".join(f"{o.id}：{why}" for o, why in stuck)
                 points.append(NavPoint(day, None, None, halted, reason))
                 continue
             nav = EXPERIMENTAL_CAPITAL + sum(change[0] for change in changes)
@@ -258,29 +324,33 @@ class _Experimental:
             points.append(NavPoint(day, nav, cash, halted))
         return points, halts, resumes
 
-    def state(self, tracks: list[_Track], day: date) -> _State:
-        """The ledger at the close before `day`, with a resume taking effect on `day` applied."""
-        index = self.sessions.index(day)
+    def state(self, tracks: list[_Track], at: tuple) -> _State:
+        """The ledger at the last TW close before the moment `at`, with resumes taking effect by `at` applied."""
+        index = bisect_left(self.sessions, at[0]) + (at[1] > TW_CLOSE and at[0] in self.sessions)
         prev = self.sessions[index - 1] if index else None
-        if prev is None or prev < self.start:
+        if prev is None or self.start is None or prev < self.start:
             return _State(EXPERIMENTAL_CAPITAL, EXPERIMENTAL_CAPITAL, (), False)
+        since = (prev, TW_CLOSE)
         point = self.series(tracks, prev)[0][-1]
         if point.nav is None:
-            return _State(math.nan, math.nan, (), point.halted, f"帳本 {prev} 無法評估：{point.not_evaluated}")
-        holdings = tuple((t.order.entry["trade_symbol"], t.order.entry["stress_class"], t.positions[prev].market_value)
+            return _State(math.nan, math.nan, (), point.halted, since, f"帳本 {prev} 無法評估：{point.not_evaluated}")
+        holdings = tuple((t.order.entry["trade_symbol"], t.order.entry["stress_class"], t.market_value(prev))
                          for t in tracks if t.holding(prev))
-        return _State(point.nav, point.cash, holdings, point.halted and day not in self.resume_days)
+        resumed = any(since < (day, TW_OPEN) <= at for day in self.resume_days)
+        return _State(point.nav, point.cash, holdings, point.halted and not resumed, since)
 
-    def decide(self, order: _Order, day: date, finished: list[_Order]) -> Gate:
-        tracks = [_Track(o) for o in finished]
-        state = self.state(tracks, day)
+    def decide(self, order: _Order, at: tuple, finished: list[_Order]) -> Gate:
+        tracks = [_Track(o, self.clock) for o in finished]
+        state = self.state(tracks, at)
         if state.not_evaluated:
             return Gate("defer", state.not_evaluated)
         if state.halted:
             return Gate("reject", "停止新增：帳本從高點回撤到 −50%，要等 resume")
         symbol, stress_class = order.entry["trade_symbol"], order.entry["stress_class"]
-        new = [(t.order.entry["trade_symbol"], t.order.entry["stress_class"]) for t in tracks if t.fill == day]
+        new = [(t.order.entry["trade_symbol"], t.order.entry["stress_class"]) for t in tracks
+               if t.fill_at is not None and state.since < t.fill_at <= at]
         new.append((symbol, stress_class))
+        day = at[0]
         reasons = []
         cash = state.cash - UNIT_CASH * (len(new) - 1)
         if cash < UNIT_CASH:
@@ -322,13 +392,13 @@ class _Experimental:
             if day is None:
                 finished.append(order)
             else:
-                heapq.heappush(queue, (day, order.first_seen, order.id, order))
+                heapq.heappush(queue, ((day, OPEN_PHASE[order.market]), order.first_seen, order.id, order))
 
         for order in self.orders:
             schedule(order)
         while queue:
-            day, _, _, order = heapq.heappop(queue)
-            decisions[order.id][day] = self.decide(order, day, finished)
+            at, _, _, order = heapq.heappop(queue)
+            decisions[order.id][at[0]] = self.decide(order, at, finished)
             schedule(order)
 
 
@@ -340,27 +410,26 @@ def _months_later(day: date, months: int) -> date:
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
-def _complete(points: Sequence[NavPoint]) -> list[NavPoint]:
-    """The points up to the last complete day: metrics stop at the first not_evaluated day (#218)."""
-    complete = []
-    for point in points:
-        if point.nav is None:
-            break
-        complete.append(point)
-    return complete
+def _evaluated(points: Sequence[NavPoint]) -> list[NavPoint]:
+    """The days with a NAV. A missing TWD=X rate skips one day; a stuck order leaves every later day
+    not_evaluated, so its ledger's metrics stop at the last complete day (#218)."""
+    return [point for point in points if point.nav is not None]
 
 
 def _metrics(points: Sequence[NavPoint], flows: dict[date, float], start: date | None, settled: int,
              benchmark_return: float | None, needs_settled: bool) -> Metrics:
-    evaluated = _complete(points)
+    evaluated = _evaluated(points)
     if not evaluated:
         return Metrics(None, 0, None, None, None, None, None, benchmark_return, settled, "只記錄")
-    level, prev, peak, mdd = 1.0, 0.0, 1.0, 0.0
-    for point in evaluated:
-        level *= point.nav / (prev + flows.get(point.date, 0.0))
+    level, prev, peak, mdd, carried = 1.0, 0.0, 1.0, 0.0, 0.0
+    for point in points:
+        if point.nav is None:  # its flow joins the next evaluated day's
+            carried += flows.get(point.date, 0.0)
+            continue
+        level *= point.nav / (prev + carried + flows.get(point.date, 0.0))
         peak = max(peak, level)
         mdd = min(mdd, level / peak - 1)
-        prev = point.nav
+        prev, carried = point.nav, 0.0
     as_of = evaluated[-1].date
     days = (as_of - start).days
     annualized = rate = None
@@ -403,14 +472,14 @@ def _verified(orders: list[_Order], sessions: Sequence[date], results_fn: Result
 
 
 def _experimental(orders: list[_Order], sessions: Sequence[date], resume_days, results_fn: ResultsFn,
-                  benchmark_fn: BenchmarkFn) -> LedgerSummary:
-    ledger = _Experimental(orders, sessions, resume_days)
+                  benchmark_fn: BenchmarkFn, clock: _Clock) -> LedgerSummary:
+    ledger = _Experimental(orders, sessions, resume_days, clock)
     ledger.run(results_fn)
-    tracks = [_Track(o) for o in orders]
+    tracks = [_Track(o, clock) for o in orders]
     points, halts, resumes = ledger.series(tracks)
-    complete = _complete(points)
-    as_of = complete[-1].date if complete else None
-    settled = sum(1 for t in tracks if as_of is not None and t.exit is not None and t.exit <= as_of)
+    evaluated = _evaluated(points)
+    as_of = evaluated[-1].date if evaluated else None
+    settled = sum(1 for t in tracks if as_of is not None and t.exit_at is not None and t.exit_at < (as_of, TW_CLOSE))
     benchmark_return = benchmark_fn(ledger.start, as_of) if as_of is not None else None
     flows = {ledger.start: EXPERIMENTAL_CAPITAL} if ledger.start else {}
     metrics = _metrics(points, flows, ledger.start, settled, benchmark_return, True)
@@ -418,25 +487,30 @@ def _experimental(orders: list[_Order], sessions: Sequence[date], resume_days, r
 
 
 def build_ledgers(book: PaperBook, history: dict, sessions: Sequence[date], bars: Mapping[str, pd.DataFrame],
-                  actions: Mapping[str, list[Action] | Exception], closed_sessions=()) -> LedgerReport:
+                  actions: Mapping[str, list[Action] | Exception], closed_sessions=(),
+                  us_sessions: Sequence[date] = (), fx: Mapping[date, float] | Exception | None = None) -> LedgerReport:
     """Both ledgers and every order, through the last of `sessions`.
 
     `history` is `order_history` on main and `book` the current file, for the 合併後改過 and 已刪除
-    marks. `sessions` are the market's sessions without `closed_sessions`, the calendar `start_session`
-    uses; `bars` and `actions` are what `replay_order` takes, with 0050.TW from the earliest start.
+    marks. `sessions` are TW sessions without `closed_sessions`, the calendar `start_session` uses;
+    `bars` and `actions` are what `replay_order` takes, with 0050.TW from the earliest start. US orders
+    replay on `us_sessions` (every NYSE session from their earliest start) and enter the ledgers at
+    `fx`, TWD per USD by date, or the Exception its query raised.
     """
     sessions = sorted(set(sessions))
     if not sessions:
         raise ValueError("sessions 是空的")
+    calendars = {"tw": sessions, "us": sorted(set(us_sessions))}
 
     def results_fn(order, start, can_enter, close_session):
-        return replay_order(order, start, sessions, bars, actions, can_enter, close_session)
+        return replay_order(order, start, calendars[market_of(order["trade_symbol"])], bars, actions, can_enter,
+                            close_session)
 
     def benchmark_fn(start, as_of):
         held = hold_benchmark(TW_BENCHMARK, start, [s for s in sessions if s <= as_of], bars, actions)
         return None if held.not_evaluated else held.ret
 
-    orders = _orders(book, history, sessions, closed_sessions)
+    orders = _orders(book, history, calendars, closed_sessions)
     started = [o for o in orders if o.start is not None]
     resume_days: dict[date, list[str]] = {}
     for rid, record in sorted(history.items(), key=lambda item: (item[1]["first_seen"], item[0])):
@@ -447,6 +521,6 @@ def build_ledgers(book: PaperBook, history: dict, sessions: Sequence[date], bars
     ledgers = (
         _verified([o for o in started if o.entry["ledger"] == "verified"], sessions, results_fn),
         _experimental([o for o in started if o.entry["ledger"] == "experimental"], sessions, resume_days,
-                      results_fn, benchmark_fn),
+                      results_fn, benchmark_fn, _Clock(calendars["us"], fx)),
     )
     return LedgerReport(sessions[-1], ledgers, tuple(_entry(o) for o in orders))

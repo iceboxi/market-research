@@ -10,12 +10,14 @@ from zoneinfo import ZoneInfo
 import exchange_calendars as xcals
 import pandas as pd
 import pytest
+from pytest import approx
 import yaml
 
 from market_research import provider as provider_module
 from market_research.corporate_actions import CorporateActionsUnavailable
 from market_research.knowledge_site import build_knowledge_site
 from market_research.paper_page import BANNER, DELETED, EDITED, HOLD_LABEL, LEVELS_LABEL, STALE, _pct
+from market_research.paper_us import BARS_SOURCE, FX_SOURCE
 from scripts import paper_ledger as script
 from scripts.build_knowledge_site import main as build_site
 
@@ -33,6 +35,35 @@ SINGLE = {"id": "O-20261201-2330", "ledger": "experimental", "template": "single
           "signal_symbol": "2330.TW", "trade_symbol": "2330.TW", "stress_class": "tw_stock", "units": 1,
           "entry": {"kind": "next_open"}, "exit": {"stop": 900, "target": 1300, "max_horizon_sessions": 60},
           "benchmark": "0050.TW"}
+
+
+US_SESSIONS = [s.date() for s in xcals.get_calendar("XNYS").sessions_in_range("2026-12-01", "2027-01-15")]
+US_START = US_SESSIONS.index(datetime(2027, 1, 4).date())  # MERGED is 05:00 ET on 01-04, before its open
+US_SINCE = US_SESSIONS[US_START - 10].isoformat()
+NET = {"id": "O-20270104-net", "ledger": "experimental", "template": "single_leg", "source": "topic.md#理由",
+       "signal_symbol": "NET", "trade_symbol": "NET", "stress_class": "us_stock", "units": 1,
+       "entry": {"kind": "next_open"}, "exit": {"stop": 50, "max_horizon_sessions": 60}, "benchmark": "CIBR"}
+
+
+class FakeUS:
+    """us_fn over US_SESSIONS through 2027-01-14 (the last NYSE close before NOW): one price through the start."""
+
+    def __init__(self, prices, fail=(), until=datetime(2027, 1, 14).date()):
+        self.prices, self.fail, self.until, self.calls = prices, set(fail), until, []
+
+    def __call__(self, symbol, since):
+        self.calls.append((symbol, since.isoformat()))
+        if symbol in self.fail:
+            raise ValueError(f"{symbol}: Yahoo 逾時")
+        before, after = self.prices[symbol]
+        sessions = [s.date() for s in xcals.get_calendar("XNYS").sessions_in_range("2026-12-01", self.until)]
+        rows = [(pd.Timestamp(day), *[before if i <= US_START else after] * 4)
+                for i, day in enumerate(sessions) if since <= day]
+        return pd.DataFrame(rows, columns=["date", "open", "high", "low", "close"]).set_index("date"), []
+
+
+def fx_30(since):
+    return {day.date(): 30.0 for day in pd.bdate_range(since, "2027-01-15")}
 
 
 def git(repo, *args, when=None):
@@ -147,9 +178,9 @@ def test_a_closed_stock_order_shows_its_exit_and_the_same_stock_hold_benchmark(t
     assert f'<th class="num">{HOLD_LABEL}</th>' in page and "（目前 1 筆）" in page
     cells = row_cells(page, SINGLE["id"])
     exit_day = SESSIONS[START + 1].isoformat()
-    assert (cells[3], cells[8], cells[9]) == ("已平倉", _pct(hold), f"{exit_day} 達到目標")
-    assert hold > 0.04 and cells[7] != cells[8]  # the 0050 leg stayed flat
-    assert row_cells(page, DCA["id"])[8] == "—"  # dca has no same-stock leg
+    assert (cells[3], cells[8], cells[9], cells[10]) == ("已平倉", "—", _pct(hold), f"{exit_day} 達到目標")
+    assert hold > 0.04 and cells[7] != cells[9]  # the 0050 leg stayed flat; a TW order has no sector ETF
+    assert row_cells(page, DCA["id"])[9] == "—"  # dca has no same-stock leg
 
 
 def test_an_order_edited_after_merge_is_replayed_as_first_registered(repo):
@@ -167,6 +198,63 @@ def test_a_run_during_the_session_stops_at_the_previous_close(repo):
     assert payload["as_of"] == SESSIONS[-2].isoformat()
     assert {p["date"] for ledger in payload["ledgers"] for p in ledger["nav"]} <= set(day.isoformat()
                                                                                       for day in SESSIONS[:-1])
+
+
+def test_a_us_order_runs_on_yahoo_bars_and_twd_x_and_shows_its_us_benchmarks(tmp_path):
+    repo = make_repo(tmp_path, [DCA, NET])
+    us = FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 101.0), "CIBR": (100.0, 95.0)})
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (), us, fx_30)
+    assert statuses(payload)[NET["id"]] == ("holding", "")
+    assert sorted(us.calls) == [("CIBR", US_SINCE), ("NET", US_SINCE), ("SPY", US_SINCE)]
+    assert payload["fx"] == {"since": US_SINCE, "source": FX_SOURCE, "first": US_SINCE, "last": "2027-01-14"}
+    assert payload["sources"]["NET"]["bars"] == {"source": BARS_SOURCE, "first": US_SINCE, "last": "2027-01-14"}
+    experimental = payload["ledgers"][1]
+    assert experimental["start"] == "2027-01-05"  # bought on the evening of 01-04, after its TW close
+    assert experimental["nav"][-1]["nav"] == approx(1_000_000 - 100_000 + 120_000)  # TWD=X flat at 30
+    assert f"- TWD=X：{FX_SOURCE} {US_SINCE}～2027-01-14" in script.summary_lines(payload)
+    page = build_and_read(repo, payload)
+    cells = row_cells(page, NET["id"])
+    assert (cells[6], cells[7], cells[8], cells[9]) == ("+20.00%", "+1.00%", "CIBR -5.00%", "+20.00%")
+    assert BARS_SOURCE in page and "<td>TWD=X</td>" in page and "美股：手續費 0%" in page
+
+
+def test_a_missing_rate_skips_one_ledger_day_and_the_page_shows_the_last_evaluated_one(tmp_path):
+    repo = make_repo(tmp_path, [NET])
+    us = FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 100.0), "CIBR": (100.0, 100.0)})
+
+    def gap(since):
+        return {day: rate for day, rate in fx_30(since).items() if day != datetime(2027, 1, 6).date()}
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (), us, gap)
+    ledger = payload["ledgers"][1]
+    assert [p["date"] for p in ledger["nav"] if p["nav"] is None] == ["2027-01-07"]  # stands on NYSE 01-06
+    assert ledger["metrics"]["as_of"] == "2027-01-15"
+    page = build_and_read(repo, payload)
+    assert "1,020,000</div><div class=\"sub\">2027-01-15 收盤" in page
+    assert f"1 天無法評估，最近 2027-01-07：{NET['id']}：TWD=X 2027-01-06 沒有匯率" in page
+
+
+def test_a_weekend_run_holds_us_orders_at_the_last_nyse_close_before_the_tw_evaluation_day(tmp_path):
+    repo = make_repo(tmp_path, [NET])
+    saturday = datetime(2027, 1, 16, 12, 0, tzinfo=TPE)  # NYSE 01-15 closed at 05:00 today; TW stands on 01-15
+    us = FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 100.0), "CIBR": (100.0, 100.0)},
+                until=datetime(2027, 1, 15).date())
+    payload = script.run(repo, saturday, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (), us, fx_30)
+    net = next(o for o in payload["orders"] if o["id"] == NET["id"])
+    assert payload["as_of"] == "2027-01-15" and net["result"]["positions"][-1]["date"] == "2027-01-14"
+    assert payload["sources"]["NET"]["bars"]["last"] == "2027-01-14"
+
+
+def test_a_failed_twd_x_leaves_the_us_order_priced_in_dollars_and_the_ledger_not_evaluated(tmp_path):
+    repo = make_repo(tmp_path, [NET])
+
+    def no_fx(since):
+        raise ValueError("TWD=X: Yahoo 逾時")
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (),
+                         FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 100.0), "CIBR": (100.0, 100.0)}), no_fx)
+    assert statuses(payload)[NET["id"]] == ("holding", "")
+    assert {p["not_evaluated"] for p in payload["ledgers"][1]["nav"]} == {f"{NET['id']}：TWD=X 查不到：TWD=X: Yahoo 逾時"}
+    assert payload["fx"] == {"since": US_SINCE, "error": "ValueError：TWD=X: Yahoo 逾時"}
+    assert "失敗：ValueError：TWD=X: Yahoo 逾時" in build_and_read(repo, payload)
 
 
 def test_a_deleted_order_is_shown_and_still_counted(repo):

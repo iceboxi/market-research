@@ -46,6 +46,11 @@ DCA = {
     "signal_symbol": "0050.TW", "trade_symbol": "0050.TW", "stress_class": "tw_index_etf", "units": 1,
     "benchmark": "0050.TW",
 }
+US = {
+    "id": "O-20261215-net", "ledger": "experimental", "template": "single_leg", "source": "topic.md#理由2026-12-15",
+    "signal_symbol": "NET", "trade_symbol": "NET", "stress_class": "us_stock", "units": 1,
+    "entry": {"kind": "next_open"}, "exit": {"stop": 150, "max_horizon_sessions": 60}, "benchmark": "CIBR",
+}
 RESUME = {"id": "R-20270301-experimental", "ledger": "experimental", "reason": "壓力損失表已重新檢查",
           "policy": "risk-policy.md#風險預算"}
 
@@ -117,7 +122,8 @@ def test_valid_orders_and_resume_load(knowledge):
     (changed(SINGLE, "units", True), "units 固定是 1"),
     (changed(SINGLE, "ledger", "verified"), "verified 帳本只收 template: dca"),
     (changed(SINGLE, "trade_symbol", "TAIEX"), "加權指數不能成交"),
-    (changed(SINGLE, "signal_symbol", "NVDA"), "signal_symbol 要是TAIEX 或台股代號"),
+    (changed(SINGLE, "signal_symbol", "NVDA"), "signal_symbol 和 trade_symbol 要在同一個市場"),
+    (changed(SINGLE, "signal_symbol", "nvda"), "signal_symbol 要是TAIEX、台股代號或美股代號"),
     (changed(SINGLE, "benchmark", "SPY"), "benchmark 是 0050.TW"),
     (changed(SINGLE, "id", "O-20261341-x"), "不是有效日期"),
     (changed(SINGLE, "id", "P-20261215-x"), "id 格式是 O-YYYYMMDD-slug"),
@@ -142,6 +148,30 @@ def test_malformed_order_names_the_fix(knowledge, order, message):
     (changed(SINGLE, "trade_symbol", "00632R.TW"), "反向（R）等於做空"),
 ])
 def test_stress_class_must_be_in_the_table_and_fit_the_symbol(knowledge, order, message):
+    with pytest.raises(PaperOrderError, match=re.escape(message)):
+        load(knowledge, [order])
+
+
+def test_us_orders_load_with_us_classes_and_any_us_benchmark(knowledge):
+    spy = changed(changed(changed(changed(US, "id", "O-20261215-spy"), "trade_symbol", "SPY"), "signal_symbol", "SPY"),
+                  "stress_class", "us_index_etf")
+    book = load(knowledge, [US, changed(spy, "benchmark", "SPY"),
+                            changed(changed(US, "id", "O-20261215-brk"), "trade_symbol", "BRK-B")],
+                exclusions=[{"rule": {"file": "topic.md", "name": "生效規則"}, "reason": "測試"}])
+    assert [o["trade_symbol"] for o in book.orders] == ["NET", "SPY", "BRK-B"]
+
+
+@pytest.mark.parametrize("order, message", [
+    (changed(US, "stress_class", "tw_stock"), "NET 是美股，stress_class 要用 ['us_index_etf', 'us_sector_etf', 'us_stock']"),
+    (changed(SINGLE, "stress_class", "us_index_etf"), "0050.TW 是台股，stress_class 要用"),
+    (changed(US, "signal_symbol", "TAIEX"), "要在同一個市場"),
+    (changed(US, "benchmark", "0050.TW"), "美股單的 benchmark 寫 SPY，或同類 ETF"),
+    (changed(US, "benchmark", "TAIEX"), "美股單的 benchmark 寫 SPY，或同類 ETF"),
+    (changed(changed(changed(DCA, "trade_symbol", "SPY"), "signal_symbol", "SPY"), "stress_class", "us_index_etf"),
+     "美股只收實驗帳本的 single_leg"),
+    (changed(US, "trade_symbol", "TAIEX"), "加權指數不能成交"),
+])
+def test_us_orders_name_the_fix(knowledge, order, message):
     with pytest.raises(PaperOrderError, match=re.escape(message)):
         load(knowledge, [order])
 
@@ -225,7 +255,8 @@ def _policy_losses():
 def test_latest_stress_losses_match_the_risk_policy_table():
     policy = _policy_losses()
     latest = STRESS_LOSS[-1][1]
-    assert set(latest) == set(STRESS_CLASSES) == {"tw_index_etf", "tw_2x_etf", "tw_stock"}
+    assert set(latest) == set(STRESS_CLASSES) == {"tw_index_etf", "tw_2x_etf", "tw_stock", "us_index_etf",
+                                                  "us_sector_etf", "us_stock"}
     assert {name: policy[cls.policy_row] for name, cls in STRESS_CLASSES.items()} == latest
 
 
@@ -248,6 +279,16 @@ def test_stress_loss_uses_the_version_in_effect(monkeypatch):
 ])
 def test_start_session_is_the_first_open_after_first_seen(moment, session):
     assert start_session(datetime.fromisoformat(moment)) == session
+
+
+@pytest.mark.parametrize("moment, session", [
+    ("2026-12-14T22:00:00+08:00", date(2026, 12, 14)),  # before the NYSE open (09:30 ET = 22:30 Taipei)
+    ("2026-12-14T22:31:00+08:00", date(2026, 12, 15)),
+    ("2026-12-24T22:00:00+08:00", date(2026, 12, 24)),  # 24 Dec 09:00 ET, before its (early-close) session opens
+    ("2026-12-24T22:31:00+08:00", date(2026, 12, 28)),  # after the open; 25 Dec is a holiday, 26–27 a weekend
+])
+def test_a_us_order_starts_at_the_next_nyse_open(moment, session):
+    assert start_session(datetime.fromisoformat(moment), market="us") == session
 
 
 def test_start_session_skips_an_unscheduled_closure():
