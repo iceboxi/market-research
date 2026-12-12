@@ -116,7 +116,7 @@ def parse_dashboard(text: str, symbols: set[str] | None, where: str = "frontmatt
     return result
 
 
-def load_dashboards(knowledge_dir: Path, symbols: set[str]) -> dict[str, dict]:
+def load_dashboards(knowledge_dir: Path, symbols: set[str] | None) -> dict[str, dict]:
     """{file name: dashboard} for every topic file that has frontmatter."""
     found = {}
     for path in sorted(knowledge_dir.glob("*.md")):

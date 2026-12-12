@@ -122,7 +122,7 @@
 | `event-watch.yml` | dispatch | **[User]** 官方事件觀察，寫 `research-state/events` | 排程於 #206 停用 |
 | `research-publication.yml` | dispatch、push | push／validation：發布驗收；dispatch production：手動發布 2330 | production 只限 main dispatch；#222 起不部署 Pages，報告只在 artifact |
 | `watchdog.yml` | dispatch | **[Ops]** 排程缺席／失敗監督，寫 incident Issue | 排程於 #206 停用；手動執行會把沒跑的掃描當成缺席 |
-| `test.yml` | PR、push、dispatch | **[CI]** Unit tests | |
+| `test.yml` | PR、push、dispatch | **[CI]** Unit tests、模擬單防刪改檢查 | 完整歷史 checkout，比對 merge-base(origin/main, HEAD) 與 HEAD 的 `knowledge/paper_orders.yaml`（#250）；抓不到 base 就失敗，唯讀 |
 | `state-store-acceptance.yml` | push、dispatch | **[CI/Ops]** state store 驗收；dispatch 可做一次性 operations cutover | |
 | `remote-acceptance.yml` | dispatch | **[CI]** dispatch 關聯驗收 | 搭配 child |
 | `synthetic-acceptance-child.yml` | dispatch | **[CI]** 被 remote acceptance 觸發 | |

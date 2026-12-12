@@ -32,8 +32,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the paper order guard compares HEAD with merge-base(origin/main, HEAD)
+      - name: Fetch origin/main for the paper order guard
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
       - uses: astral-sh/setup-uv@v6
       - run: uv python install 3.12
       - run: uv lock --check
       - run: uv sync --extra dev --locked
       - run: uv run --no-sync pytest
+      - name: Paper order guard (merged orders are never deleted or edited)
+        run: uv run --no-sync python -m scripts.paper_orders_guard
