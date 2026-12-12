@@ -116,7 +116,7 @@
 
 | YAML | 觸發 | 用途 | 備註 |
 | --- | --- | --- | --- |
-| `knowledge-site.yml` | schedule、dispatch | **[User]** 預測回顧 Issue #192 與成績表、知識庫部署 Pages、模擬單頁（#255） | TW 15:40（臺灣）名目排程（#206）；根目錄導向 `knowledge/`；唯一部署 Pages 的 workflow（#222）；模擬單回放唯讀（官方日線、匿名 FinMind），失敗時頁面顯示資料未更新，不擋部署 |
+| `knowledge-site.yml` | schedule、dispatch | **[User]** 預測回顧 Issue #192 與成績表、知識庫部署 Pages、模擬單頁（#255） | TW 15:40（臺灣）名目排程（#206）；根目錄導向 `knowledge/`；唯一部署 Pages 的 workflow（#222）；模擬單回放唯讀（官方日線、匿名 FinMind、美股和 TWD=X 用 Yahoo），失敗時頁面顯示資料未更新，不擋部署 |
 | `scan.yml` | dispatch、push | **[User]** 盤後掃描、固定研究、觀察名單提醒 Issue | 排程於 #206 停用；#222 起不部署 Pages，報告只在 artifact；US 排程與 prospective 步驟已於 #117 移除；提醒 Issue 只在 main 的 TW schedule／dispatch 寫入（#116）；push 只掃 TW，US 只能手動選擇（#135） |
 | `company-research.yml` | dispatch、push | **[User]** 指定個股研究 | |
 | `event-watch.yml` | dispatch | **[User]** 官方事件觀察，寫 `research-state/events` | 排程於 #206 停用 |
@@ -130,7 +130,7 @@
 | `lock.yml` | push、dispatch | **[Build]** 檢查／產生 `uv.lock` | main 上可能 commit |
 | `tw-source-adoption.yml` | dispatch、push | **[Data]** 台股來源探測 | |
 | `sec-live-acceptance.yml` | dispatch | **[Data]** SEC 財報 live 驗收 | 美股 gate |
-| `paper-actions-probe.yml` | dispatch、push | **[Data]** FinMind 公司行動三表探測（模擬單 #218 Go 條件 2，#249）；樣本單走模擬單回放的實際資料源（#255） | 唯讀、匿名呼叫；樣本單不登記，頁面只當 artifact |
+| `paper-actions-probe.yml` | dispatch、push | **[Data]** FinMind 公司行動三表探測（模擬單 #218 Go 條件 2，#249）；樣本單走模擬單回放的實際資料源，含美股、TWD=X 和 AAPL 分割還原檢查（#255、#252） | 唯讀、匿名呼叫；樣本單不登記，頁面只當 artifact |
 | `prospective-bootstrap.yml` | dispatch | **[Migration]** prospective state 遷移 | #19 未完成 |
 | `strategy-research.yml` | dispatch、push | **[Research]** 單一型態研究 | |
 | `final-acceptance.yml` | dispatch、push | **[Research]** 4 型態 × 2 市場批次重跑 | |

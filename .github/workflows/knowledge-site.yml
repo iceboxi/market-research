@@ -56,8 +56,8 @@ jobs:
           exit $status
       - name: Replay paper orders
         id: paper
-        # #255: reads official bars and anonymous FinMind only. Like dashboard.json, a failure leaves
-        # the paper page at 資料未更新 and never stops the site or the #192 sync.
+        # #255, #252: reads official bars, anonymous FinMind and Yahoo (US bars, TWD=X) only. Like
+        # dashboard.json, a failure leaves the paper page at 資料未更新 and never stops the site or the #192 sync.
         if: always()
         run: |
           set +e

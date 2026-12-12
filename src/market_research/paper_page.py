@@ -22,6 +22,7 @@ LEDGER_NOTES = {"verified": "0050 每月定期定額，台股的基準", "experi
 EDITED, DELETED = "合併後改過（照原始版本計算）", "已刪除（仍計入帳本）"
 OPS = {"<=": "≤", ">=": "≥"}
 HOLD_LABEL = "同檔持有"  # risk-policy.md：個股和 00631L 另外比起算日買進、持有同一檔到出場日
+MARKET_LABEL, SECTOR_LABEL = "大盤同期", "同類 ETF"  # 0050 for TW orders, SPY for US ones; the US order's own benchmark
 TAIPEI = ZoneInfo("Asia/Taipei")
 
 
@@ -54,6 +55,8 @@ def assumptions_html(a: dict) -> str:
         "成交在下一個交易日開盤；一字鎖死或停牌就順延。資料不足的單和帳本標「無法評估」，不補值。",
         "公司行動照 FinMind 的除權息、分割和減資調整股數與現金；現金減資退還的錢沒有欄位，併進參考價比率，"
         "等於照參考價再投入。超過漲跌幅、公司行動又解釋不了的跳空，那張單標「無法評估」。",
+        f"美股：手續費 {_rate(a.get('us_fee', 0.0))}、沒有漲跌幅；價位線用沒有除息調整的原始價，分割會調整。"
+        "各單報酬和基準用美元算；帳本用 TWD=X 換成台幣，每個台股收盤取前一個美股收盤和同一天的匯率。",
     ]
     return '<section class="panel"><div class="panel-head"><h2>假設</h2></div><ul>' + "".join(
         f"<li>{_e(item)}</li>" for item in items) + "</ul></section>"
@@ -130,6 +133,17 @@ def _exit_reason(result: dict) -> str:
     return f"{exits[-1]['date']} {exits[-1]['reason']}" if exits else ""
 
 
+def _benchmarks(entry: dict, result: dict) -> tuple[str, str, str]:
+    """(market, sector ETF, same stock) cells; the sector cell names its ETF."""
+    order = entry["order"]
+    us = not order["trade_symbol"].endswith((".TW", ".TWO"))
+    sector = order["benchmark"] if us and order["benchmark"] != "SPY" else None
+    sector_ret = _benchmark(result, sector) if sector else None
+    return (_pct(_benchmark(result, "SPY" if us else "0050.TW")),
+            f"{sector} {_pct(sector_ret)}" if sector and sector_ret is not None else "—",
+            _pct(_benchmark(result, "hold:" + entry["trade_symbol"])))
+
+
 def _order_row(entry: dict) -> str:
     result = entry.get("result") or {}
     reason = entry["reason"] or (_exit_reason(result) if entry["status"] == "closed" else "")
@@ -140,16 +154,17 @@ def _order_row(entry: dict) -> str:
     return (f'<tr id="{_e(entry["id"])}"><td>{_e(entry["id"])}</td><td>{_e(LEDGER_TITLES.get(entry["ledger"], entry["ledger"]))}</td>'
             f'<td>{_e(entry["trade_symbol"])}</td><td>{badge}</td><td>{_e(levels_text(entry["order"]))}</td>'
             f'<td>{_e(entry["start"] or "—")}</td><td class="num">{_pct(result.get("ret"))}</td>'
-            f'<td class="num">{_pct(_benchmark(result, "0050.TW"))}</td>'
-            f'<td class="num">{_pct(_benchmark(result, "hold:" + entry["trade_symbol"]))}</td><td>{_e(note)}</td></tr>')
+            + "".join(f'<td class="num">{_e(cell)}</td>' for cell in _benchmarks(entry, result))
+            + f'<td>{_e(note)}</td></tr>')
 
 
 def orders_html(orders: list[dict]) -> str:
     if not orders:
         return '<p class="sub">還沒有登記的單。</p>'
-    numeric = {"報酬", "0050 同期", HOLD_LABEL}
+    numeric = {"報酬", MARKET_LABEL, SECTOR_LABEL, HOLD_LABEL}
     head = "".join(f'<th class="num">{_e(h)}</th>' if h in numeric else f"<th>{_e(h)}</th>"
-                   for h in ("單", "帳本", "標的", "狀態", LEVELS_LABEL, "起算", "報酬", "0050 同期", HOLD_LABEL, "說明"))
+                   for h in ("單", "帳本", "標的", "狀態", LEVELS_LABEL, "起算", "報酬", MARKET_LABEL, SECTOR_LABEL,
+                             HOLD_LABEL, "說明"))
     rows = "".join(_order_row(entry) for entry in orders)
     return f'<div class="table-wrap"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
 
@@ -166,12 +181,17 @@ def sources_html(data: dict) -> str:
         action_text = f"失敗：{actions['error']}" if "error" in actions else f"{actions.get('count', 0)} 筆"
         rows.append(f"<tr><td>{_e(symbol)}</td><td>{_e(source.get('since', '—'))}</td><td>{_e(bar_text)}</td>"
                     f"<td>{_e(action_text)}</td></tr>")
+    fx = data.get("fx")
+    if fx:
+        fx_text = f"失敗：{fx['error']}" if "error" in fx else f"{fx['source']}，{fx['first']}～{fx['last']}"
+        rows.append(f"<tr><td>TWD=X</td><td>{_e(fx['since'])}</td><td>{_e(fx_text)}</td><td>—</td></tr>")
     table = ('<div class="table-wrap"><table><thead><tr><th>標的</th><th>抓取起點</th><th>行情</th><th>公司行動</th></tr>'
              f'</thead><tbody>{"".join(rows)}</tbody></table></div>') if rows else '<p class="sub">沒有起算的單，沒有抓資料。</p>'
     return (f'<section class="panel"><div class="panel-head"><h2>資料來源</h2>'
             f'<span class="asof">評估日 {_e(data.get("as_of", "—"))}，產生於 {_e(_taipei(data.get("generated_at")))}</span></div>'
             f'<p class="sub">行情：上市股票和加權指數用證交所官方日線（加權指數失敗時用 FinMind 備援），'
-            f'上櫃股票用 FinMind TaiwanStockPrice。公司行動：{_e(data.get("action_source", ""))}。</p>'
+            f'上櫃股票用 FinMind TaiwanStockPrice。公司行動：{_e(data.get("action_source", ""))}。'
+            f'美股的行情、除息和分割用 Yahoo Finance（yfinance），匯率用 TWD=X 收盤。</p>'
             f'{table}</section>')
 
 

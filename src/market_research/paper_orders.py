@@ -1,7 +1,7 @@
 """Paper order book format (#218, #250): orders, rule exclusions and resumes in knowledge/paper_orders.yaml.
 
-An order counts once it reaches main and starts at the first TW open after its First seen; the replay
-always uses the First seen version. A merged order or resume is never deleted or edited; an order may
+An order counts once it reaches main and starts at the first open of its market (TW or US) after its
+First seen; the replay always uses the First seen version. A merged order or resume is never deleted or edited; an order may
 gain one close_event. `guard_changes` enforces that on PRs, `order_history` recovers First seen versions.
 """
 from __future__ import annotations
@@ -27,7 +27,10 @@ TEMPLATE_OF_LEDGER = {"verified": "dca", "experimental": "single_leg"}
 ORDER_ID = re.compile(r"^O-(\d{8})-[a-z0-9-]+$")
 RESUME_ID = re.compile(r"^R-(\d{8})-[a-z0-9-]+$")
 TW_SYMBOL = re.compile(r"^(\d{4,6}[A-Z]?)\.(TW|TWO)$")
+US_SYMBOL = re.compile(r"^[A-Z]{1,5}(-[A-Z])?$")  # Yahoo tickers, e.g. SPY, NET, BRK-B
 INDEX_SYMBOL = "TAIEX"
+US_BENCHMARK = "SPY"
+CALENDARS = {"tw": "XTAI", "us": "XNYS"}
 TW_BENCHMARK = "0050.TW"
 MAX_SESSIONS = 252
 ORDER_KEYS = {"id", "ledger", "template", "source", "rule", "signal_symbol", "trade_symbol", "stress_class",
@@ -47,16 +50,22 @@ class StressClass:
     policy_row: str  # the 類別 cell of risk-policy.md's 壓力損失表
     etf: bool
     leveraged: bool
+    market: str = "tw"
 
 
 STRESS_CLASSES = {
     "tw_index_etf": StressClass("0050、台股大盤 ETF", etf=True, leveraged=False),
     "tw_2x_etf": StressClass("00631L、兩倍台股", etf=True, leveraged=True),
     "tw_stock": StressClass("個股（台股、美股）", etf=False, leveraged=False),
+    "us_index_etf": StressClass("SPY、美股大盤 ETF", etf=True, leveraged=False, market="us"),
+    "us_sector_etf": StressClass("科技類股 ETF", etf=True, leveraged=False, market="us"),
+    "us_stock": StressClass("個股（台股、美股）", etf=False, leveraged=False, market="us"),
 }
 # (effective date, loss by class), oldest first. Entry checks use the version in effect that day.
+# The US rows were in risk-policy.md's table from its first version (#248), so they share its date.
 STRESS_LOSS = (
-    (date(2026, 12, 10), {"tw_index_etf": 0.56, "tw_2x_etf": 0.84, "tw_stock": 0.97}),
+    (date(2026, 12, 10), {"tw_index_etf": 0.56, "tw_2x_etf": 0.84, "tw_stock": 0.97,
+                          "us_index_etf": 0.56, "us_sector_etf": 0.83, "us_stock": 0.97}),
 )
 
 
@@ -78,11 +87,23 @@ def stress_loss(stress_class: str, day: date) -> float:
     return versions[-1][stress_class]
 
 
-def start_session(first_seen: datetime, closed_sessions=()) -> date:
-    """The first TW session whose open is after `first_seen`: an order, close or resume takes effect there."""
+def market_of(symbol: str) -> str:
+    """"tw" for TW codes and TAIEX, "us" for US tickers; raises for anything else."""
+    if symbol == INDEX_SYMBOL or TW_SYMBOL.fullmatch(symbol):
+        return "tw"
+    if US_SYMBOL.fullmatch(symbol):
+        return "us"
+    raise ValueError(f"{symbol} 不是台股代號、TAIEX 或美股代號")
+
+
+def start_session(first_seen: datetime, closed_sessions=(), market: str = "tw") -> date:
+    """The first session of `market` whose open is after `first_seen`: an order, close or resume takes effect there.
+
+    `closed_sessions` are TW closures (typhoon days); US orders pass none.
+    """
     if first_seen.tzinfo is None:
         raise ValueError("First seen 要帶時區")
-    calendar = xcals.get_calendar("XTAI")
+    calendar = xcals.get_calendar(CALENDARS[market])
     session = calendar.minute_to_session(calendar.next_open(pd.Timestamp(first_seen).tz_convert("UTC")))
     closed = {pd.Timestamp(day) for day in closed_sessions}
     while session in closed:
@@ -129,13 +150,15 @@ def _rule_ref(value, where):
     return (_text(value["file"], f"{where}.file"), _text(value["name"], f"{where}.name"))
 
 
-def _tw_symbol(value, where, index_ok):
+def _symbol(value, where, index_ok):
     symbol = _text(value, where)
-    if index_ok and symbol == INDEX_SYMBOL:
-        return symbol
-    if not TW_SYMBOL.fullmatch(symbol):
-        allowed = "TAIEX 或台股代號" if index_ok else "台股代號（加權指數不能成交）"
-        raise PaperOrderError(f"{where} 要是{allowed}，例如 0050.TW、00631L.TW、8299.TWO；美股等 T4")
+    if symbol == INDEX_SYMBOL:
+        if index_ok:
+            return symbol
+        raise PaperOrderError(f"{where} 要是台股代號或美股代號（加權指數不能成交）")
+    if not (TW_SYMBOL.fullmatch(symbol) or US_SYMBOL.fullmatch(symbol)):
+        allowed = "TAIEX、台股代號或美股代號" if index_ok else "台股代號或美股代號（加權指數不能成交）"
+        raise PaperOrderError(f"{where} 要是{allowed}，例如 0050.TW、00631L.TW、8299.TWO、SPY、NET")
     return symbol
 
 
@@ -171,6 +194,12 @@ def _check_stress(oid, stress, trade_symbol):
     if stress not in STRESS_CLASSES:
         raise PaperOrderError(f"{oid}: stress_class 要是 {sorted(STRESS_CLASSES)} 之一"
                               f"（對應 knowledge/{RISK_POLICY} 的壓力損失表）")
+    market = market_of(trade_symbol)
+    if STRESS_CLASSES[stress].market != market:
+        raise PaperOrderError(f"{oid}: {trade_symbol} 是{'美股' if market == 'us' else '台股'}，"
+                              f"stress_class 要用 {sorted(k for k, v in STRESS_CLASSES.items() if v.market == market)} 之一")
+    if market == "us":
+        return  # a US ticker does not say whether it is an ETF: the class is the registrant's call, checked in review
     code = TW_SYMBOL.fullmatch(trade_symbol).group(1)
     etf_code = code.startswith("00")
     if etf_code != STRESS_CLASSES[stress].etf:
@@ -203,13 +232,22 @@ def check_order(order) -> None:
     _text(order["source"], f"{oid}: source")
     if "rule" in order:
         _rule_ref(order["rule"], f"{oid}: rule")
-    signal = _tw_symbol(order["signal_symbol"], f"{oid}: signal_symbol", index_ok=True)
-    trade = _tw_symbol(order["trade_symbol"], f"{oid}: trade_symbol", index_ok=False)
+    signal = _symbol(order["signal_symbol"], f"{oid}: signal_symbol", index_ok=True)
+    trade = _symbol(order["trade_symbol"], f"{oid}: trade_symbol", index_ok=False)
+    market = market_of(trade)
+    if market_of(signal) != market:
+        raise PaperOrderError(f"{oid}: signal_symbol 和 trade_symbol 要在同一個市場（交易日曆不同，訊號和成交對不上）")
     _check_stress(oid, order["stress_class"], trade)
     if type(order["units"]) is not int or order["units"] != 1:
         raise PaperOrderError(f"{oid}: units 固定是 1（1 單位 = 實驗帳本本金的 10%，不能事後加碼）")
-    if order["benchmark"] != TW_BENCHMARK:
+    if market == "tw" and order["benchmark"] != TW_BENCHMARK:
         raise PaperOrderError(f"{oid}: 台股單的 benchmark 是 {TW_BENCHMARK}（knowledge/{RISK_POLICY} 的基準）")
+    if market == "us":
+        if order["template"] != "single_leg":
+            raise PaperOrderError(f"{oid}: 美股只收實驗帳本的 single_leg（驗證帳本是 0050 定期定額）")
+        if not isinstance(order["benchmark"], str) or not US_SYMBOL.fullmatch(order["benchmark"]):
+            raise PaperOrderError(f"{oid}: 美股單的 benchmark 寫 {US_BENCHMARK}，或同類 ETF 的代號（例如資安寫 CIBR）；"
+                                  f"{US_BENCHMARK} 一律會比")
     if order["template"] == "dca":
         if "entry" in order or "exit" in order:
             raise PaperOrderError(f"{oid}: dca 每月第一個交易日開盤投入，不寫 entry 和 exit")
