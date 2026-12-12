@@ -1,0 +1,12 @@
+# 模擬單（#218）。非買賣建議，不自動下單，虛擬本金。
+# 合併到 main 才算登記，從 First seen 之後的第一個台股開盤起算，不能回溯。
+# 已合併的單和 resume 不能刪、不能改；要提前平倉，就在單上追加一次 close_event（只寫 reason）。
+# 主題檔 dashboard 中 state: active 的規則，每條都要有 rule 指向它的單，或列在 exclusions 並寫原因。
+# 欄位與檢查：src/market_research/paper_orders.py。
+orders: []
+exclusions:
+  - rule: {file: market-tw.md, name: 高波動事件後首日不追開盤}
+    reason: 這條規則看開盤後前 15 分鐘守不守住開盤價，要盤中資料才能判斷，模擬單只用日線；它也只是進場時點的濾網，沒有自己的進出場價位和部位，single_leg 和 dca 模板都表達不了。
+  - rule: {file: market-tw.md, name: 00631L 不攤平}
+    reason: 這條規則禁止下跌時加碼，本身不是一筆部位；模擬單每條策略固定 1 單位、不能事後加碼，已經做到不攤平，不需要另外登記成單。
+resumes: []
