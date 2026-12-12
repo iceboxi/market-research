@@ -2,6 +2,7 @@
 from datetime import datetime
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 from zoneinfo import ZoneInfo
@@ -14,7 +15,7 @@ import yaml
 from market_research import provider as provider_module
 from market_research.corporate_actions import CorporateActionsUnavailable
 from market_research.knowledge_site import build_knowledge_site
-from market_research.paper_page import BANNER, DELETED, LEVELS_LABEL, STALE
+from market_research.paper_page import BANNER, DELETED, EDITED, HOLD_LABEL, LEVELS_LABEL, STALE, _pct
 from scripts import paper_ledger as script
 from scripts.build_knowledge_site import main as build_site
 
@@ -48,12 +49,16 @@ def commit(repo, orders, when):
     git(repo, "commit", "-m", "orders", when=when)
 
 
+def make_repo(path, orders):
+    (path / "knowledge").mkdir(parents=True)
+    git(path, "init", "-b", "main")
+    commit(path, orders, MERGED)
+    return path
+
+
 @pytest.fixture
 def repo(tmp_path):
-    (tmp_path / "knowledge").mkdir()
-    git(tmp_path, "init", "-b", "main")
-    commit(tmp_path, [DCA, SINGLE], MERGED)
-    return tmp_path
+    return make_repo(tmp_path, [DCA, SINGLE])
 
 
 class FakeBars:
@@ -95,7 +100,8 @@ def test_a_run_on_fake_sources_writes_paper_json_and_the_page(repo, tmp_path):
     for text in (BANNER, LEVELS_LABEL, SINGLE["id"], "持有", "失效：收盤 ≤ 900；目標：收盤 ≥ 1300；最長 60 個交易日",
                  "fake_official", "TaiwanStockDividend", "評估日 2027-01-15，產生於 2027-01-15 20:00（台北）",
                  "買進 0.1425%；賣出 0.1425% ＋ 證交稅（ETF 0.1%、股票 0.3%）", "零股照比例計",
-                 "實驗帳本（未驗證）", "滿 180 天才算"):
+                 "實驗帳本（未驗證）", "滿 180 天才算", "上櫃股票用 FinMind TaiwanStockPrice", "現金減資退還的錢",
+                 "10 筆已結算才下結論（目前 0 筆）"):
         assert text in page, text
     overview = (out / "index.html").read_text(encoding="utf-8")
     assert '<a href="paper.html" aria-current="false">模擬單</a>' in overview and BANNER in overview
@@ -117,6 +123,50 @@ def test_a_failed_symbol_marks_its_orders_not_evaluated_and_the_page_still_build
     build_knowledge_site(repo / "knowledge", tmp_path / "site", paper=payload)
     page = (tmp_path / "site" / "paper.html").read_text(encoding="utf-8")
     assert "無法評估" in page and "失敗：ValueError：2330.TW: 官方日線逾時" in page
+    assert script.summary_lines({"sources": {}, "history_warnings": ["abc1234：YAMLError"]}) == [
+        "- 略過讀不到 paper_orders.yaml 的 commit：abc1234：YAMLError"]
+
+
+def test_an_empty_frame_is_a_failed_symbol_not_an_empty_series():
+    bars, _, sources = script.fetch({"2330.TW": datetime(2027, 1, 5).date()}, lambda symbol, since: pd.DataFrame(),
+                                    no_actions)
+    assert bars == {} and sources["2330.TW"]["bars"] == {"error": f"ValueError：2330.TW 沒有 {SINCE} 以後的日線"}
+
+
+def row_cells(page, order_id):
+    row = re.search(rf'<tr id="{order_id}">(.*?)</tr>', page).group(1)
+    return [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", row)]
+
+
+def test_a_closed_stock_order_shows_its_exit_and_the_same_stock_hold_benchmark(tmp_path):
+    repo = make_repo(tmp_path, [DCA, {**SINGLE, "exit": {**SINGLE["exit"], "target": 1040}}])
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0), "2330.TW": (1000.0, 1050.0)}), no_actions)
+    entry = next(o for o in payload["orders"] if o["id"] == SINGLE["id"])
+    hold = next(b["ret"] for b in entry["result"]["benchmarks"] if b["name"] == "hold:2330.TW")
+    page = build_and_read(repo, payload)
+    assert f'<th class="num">{HOLD_LABEL}</th>' in page and "（目前 1 筆）" in page
+    cells = row_cells(page, SINGLE["id"])
+    exit_day = SESSIONS[START + 1].isoformat()
+    assert (cells[3], cells[8], cells[9]) == ("已平倉", _pct(hold), f"{exit_day} 達到目標")
+    assert hold > 0.04 and cells[7] != cells[8]  # the 0050 leg stayed flat
+    assert row_cells(page, DCA["id"])[8] == "—"  # dca has no same-stock leg
+
+
+def test_an_order_edited_after_merge_is_replayed_as_first_registered(repo):
+    commit(repo, [DCA, {**SINGLE, "exit": {**SINGLE["exit"], "stop": 990}}], "2027-01-06T18:00:00+08:00")
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0), "2330.TW": (1000.0, 950.0)}), no_actions)
+    entry = next(o for o in payload["orders"] if o["id"] == SINGLE["id"])
+    assert (entry["edited"], entry["status"], entry["order"]["exit"]["stop"]) == (True, "holding", 900)
+    page = build_and_read(repo, payload)
+    assert EDITED in page and "失效：收盤 ≤ 900" in page
+
+
+def test_a_run_during_the_session_stops_at_the_previous_close(repo):
+    bars = FakeBars({"0050.TW": (60.0, 60.0), "2330.TW": (1000.0, 1000.0)})
+    payload = script.run(repo, datetime(2027, 1, 15, 13, 45, tzinfo=TPE), bars, no_actions)
+    assert payload["as_of"] == SESSIONS[-2].isoformat()
+    assert {p["date"] for ledger in payload["ledgers"] for p in ledger["nav"]} <= set(day.isoformat()
+                                                                                      for day in SESSIONS[:-1])
 
 
 def test_a_deleted_order_is_shown_and_still_counted(repo):
@@ -128,6 +178,19 @@ def test_a_deleted_order_is_shown_and_still_counted(repo):
     assert experimental["nav"][-1]["nav"] < 1_000_000 - 4_000  # the deleted order's −5% stays in the ledger
     page = build_and_read(repo, payload)
     assert DELETED in page
+
+
+def test_a_resume_merged_before_any_order_starts_does_not_fail_the_run(tmp_path):
+    (tmp_path / "knowledge").mkdir()
+    git(tmp_path, "init", "-b", "main")
+    (tmp_path / "knowledge" / "paper_orders.yaml").write_text(yaml.safe_dump(
+        {"orders": [], "exclusions": [], "resumes": [{"id": "R-20270104-experimental", "ledger": "experimental",
+                                                      "reason": "測試", "policy": "risk-policy.md#風險預算"}]},
+        allow_unicode=True), encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-m", "resume", when=MERGED)
+    payload = script.run(tmp_path, NOW, FakeBars({}), no_actions)
+    assert payload["as_of"] == "2027-01-15" and payload["orders"] == []
 
 
 def build_and_read(repo, payload):
@@ -142,6 +205,8 @@ def test_a_failed_run_writes_a_failed_receipt_and_the_site_degrades(tmp_path, mo
             raise RuntimeError("證交所休市公告逾時")
     monkeypatch.setattr(provider_module, "RoutedDailyProvider", Unreachable)
     out = tmp_path / "output"
+    out.mkdir()
+    (out / "paper.json").write_text('{"schema": 1}', encoding="utf-8")  # an earlier run's file
     assert script.main(["--out", str(out)]) == 1
     receipt = json.loads((out / "paper_receipt.json").read_text(encoding="utf-8"))
     assert receipt == {"status": "failed", "error_type": "RuntimeError", "reason": "證交所休市公告逾時"}

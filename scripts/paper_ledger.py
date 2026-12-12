@@ -49,6 +49,13 @@ def symbol_starts(history: dict, last: date, closed_sessions=()) -> dict[str, da
     return starts
 
 
+def first_start(history: dict, last: date, closed_sessions=()) -> date:
+    """The earliest order or resume start by `last`, or `last`: build_ledgers needs every such start in sessions."""
+    starts = (start_session(record["first_seen"], closed_sessions) for record in history.values()
+              if record["section"] in ("orders", "resumes"))
+    return min((start for start in starts if start <= last), default=last)
+
+
 def market_sessions(first: date, last: date, closed_sessions=()) -> list[date]:
     closed = {pd.Timestamp(day).date() for day in closed_sessions}
     sessions = xcals.get_calendar("XTAI").sessions_in_range(pd.Timestamp(first), pd.Timestamp(last))
@@ -71,6 +78,8 @@ def fetch(starts: dict[str, date], bars_fn: Callable, actions_fn: Callable):
         source: dict = {"since": since.isoformat()}
         try:
             frame = bars_fn(symbol, since)
+            if frame.empty:
+                raise ValueError(f"{symbol} 沒有 {since} 以後的日線")
             days = [pd.Timestamp(day).date() for day in frame.index]
             bars[symbol] = frame
             source["bars"] = {**getattr(bars_fn, "sources", {}).get(symbol, {}),
@@ -100,7 +109,7 @@ def payload(book: PaperBook, history: dict, now: datetime, bars_fn: Callable, ac
     last = expected_complete_session("tw", now, closed_sessions)
     starts = symbol_starts(history, last, closed_sessions)
     bars, actions, sources = fetch(starts, bars_fn, actions_fn)
-    sessions = market_sessions(min(starts.values(), default=last), last, closed_sessions)
+    sessions = market_sessions(first_start(history, last, closed_sessions), last, closed_sessions)
     report = build_ledgers(book, history, sessions, bars, actions, closed_sessions)
     return {**report.to_json(), "generated_at": now.isoformat(timespec="seconds"), "action_source": ACTION_SOURCE,
             "assumptions": ASSUMPTIONS, "sources": sources}
@@ -115,7 +124,7 @@ def summary_lines(payload: dict) -> list[str]:
                          f"{bars['first']}～{bars['last']}")
         action_text = f"失敗（{actions['error']}）" if "error" in actions else f"{actions['count']} 筆"
         lines.append(f"- {symbol}：行情 {bar_text}；公司行動 {action_text}")
-    return lines
+    return lines + [f"- 略過讀不到 paper_orders.yaml 的 commit：{warning}" for warning in payload.get("history_warnings", [])]
 
 
 def live_sources():
@@ -134,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / PAPER_NAME).unlink(missing_ok=True)  # a failed run must not leave an older paper.json for the site
     try:
         now, closed, bars_fn = live_sources()
         written = run(ROOT, now, bars_fn, load_actions, closed)
