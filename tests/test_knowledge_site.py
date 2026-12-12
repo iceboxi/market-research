@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from market_research.knowledge_dashboard import split_frontmatter
 from market_research.knowledge_site import LinkMapper, build_knowledge_site, page_anchors, render_markdown, slugify
 
 KB = Path(__file__).resolve().parents[1] / "knowledge"
@@ -69,15 +70,28 @@ def test_heading_anchors_match_github_and_dedupe():
     assert 'id="推論"' in body and 'id="推論-1"' in body
 
 
-def test_page_anchors_are_the_heading_ids_the_site_publishes(tmp_path: Path):
+def _heading_slugs(text: str) -> set[str]:
+    """Every Markdown heading's GitHub-style anchor, numbered when repeated."""
+    used, slugs = {}, set()
+    for raw in re.findall(r"^#{1,6}\s+(.*?)\s*#*\s*$", split_frontmatter(text)[1], re.M):
+        slug = slugify(raw)
+        slugs.add(slug if slug not in used else f"{slug}-{used[slug]}")
+        used[slug] = used.get(slug, 0) + 1
+    return slugs
+
+
+def test_page_anchors_cover_every_heading_including_folded_sections(tmp_path: Path):
     written = build_knowledge_site(KB, tmp_path / "out", generated=datetime(2026, 12, 12, tzinfo=timezone.utc))
     pages = {path.name: path.read_text(encoding="utf-8") for path in written}
-    for name in ("README.md", "market-tw.md", "risk-policy.md"):
-        page = "guide.html" if name == "README.md" else name[:-3] + ".html"
-        published = set(re.findall(r'<h[1-6] id="([^"]*)"', pages[page]))
-        anchors = page_anchors(name, (KB / name).read_text(encoding="utf-8"))
-        assert anchors and anchors == published, name
-    assert "決策摘要2026-11-05" in page_anchors("market-tw.md", (KB / "market-tw.md").read_text(encoding="utf-8"))
+    for path in sorted(KB.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        anchors = page_anchors(path.name, text)
+        page = "guide.html" if path.name == "README.md" else path.stem + ".html"
+        assert anchors == _heading_slugs(text), path.name
+        assert anchors <= set(re.findall(r' id="([^"]+)"', pages[page])), path.name
+    market = page_anchors("market-tw.md", (KB / "market-tw.md").read_text(encoding="utf-8"))
+    assert {"決策摘要2026-11-05", "參考價位2026-11-05-收盤後", "證據紀錄"} <= market  # the last two are folded
+    assert "更新紀錄" in page_anchors("risk-policy.md", (KB / "risk-policy.md").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("md", ["```text\nunclosed", "| a |\n| --- |", "**open", "[x](", "\t- tab\n      - deep",

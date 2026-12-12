@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from market_research import paper_orders
 from market_research.paper_orders import (
     STRESS_CLASSES, STRESS_LOSS, PaperBook, PaperOrderError, guard_changes, load_orders, order_history,
     parse_book, start_session, stress_loss,
@@ -104,6 +105,11 @@ def test_valid_orders_and_resume_load(knowledge):
     (changed(SINGLE, "entry.kind", "limit"), "entry.kind"),
     (changed(SINGLE, "entry.op", "<"), "entry.op"),
     (changed(SINGLE, "entry.valid_sessions", 0), "valid_sessions 要是 1–252"),
+    (changed(SINGLE, "exit.stop", float("nan")), "exit.stop 要是大於 0 的有限數字"),
+    (changed(SINGLE, "exit.target", float("inf")), "exit.target 要是大於 0 的有限數字"),
+    (changed(SINGLE, "entry.level", float("nan")), "entry.level 要是大於 0 的有限數字"),
+    (changed(SINGLE, "id", "O-20261215-x\n"), "id 格式是 O-YYYYMMDD-slug"),
+    (changed(SINGLE, "trade_symbol", "0050.TW\n"), "trade_symbol 要是台股代號"),
     (changed(SINGLE, "exit.target", 30000), "stop 要低於 exit.target"),
     (changed(SINGLE, "entry.level", 35000), "stop < entry.level < target"),
     (changed(SINGLE, "entry", None), "single_leg 要寫 entry"),
@@ -130,6 +136,9 @@ def test_malformed_order_names_the_fix(knowledge, order, message):
     (changed(SINGLE, "stress_class", "tw_bond"), "stress_class 要是"),
     (changed(SINGLE, "trade_symbol", "2330.TW"), "2330.TW 是個股，stress_class tw_index_etf 對不上"),
     (changed(changed(SINGLE, "trade_symbol", "00631L.TW"), "stress_class", "tw_stock"), "是ETF"),
+    (changed(SINGLE, "trade_symbol", "00631L.TW"), "00631L.TW 是兩倍槓桿 ETF，stress_class tw_index_etf 對不上"),
+    (changed(SINGLE, "stress_class", "tw_2x_etf"), "0050.TW 是非槓桿 ETF，stress_class tw_2x_etf 對不上"),
+    (changed(SINGLE, "trade_symbol", "00632R.TW"), "反向（R）等於做空"),
 ])
 def test_stress_class_must_be_in_the_table_and_fit_the_symbol(knowledge, order, message):
     with pytest.raises(PaperOrderError, match=re.escape(message)):
@@ -141,6 +150,17 @@ def test_duplicate_ids_fail(knowledge):
         load(knowledge, [SINGLE, SINGLE])
     with pytest.raises(PaperOrderError, match="id 重複"):
         load(knowledge, [SINGLE], resumes=[RESUME, RESUME])
+
+
+def test_two_times_etf_and_preferred_stock_fit_their_classes(knowledge):
+    leveraged = changed(changed(SINGLE, "trade_symbol", "00631L.TW"), "stress_class", "tw_2x_etf")
+    preferred = changed(changed(SINGLE, "trade_symbol", "2881A.TW"), "stress_class", "tw_stock")
+    assert load(knowledge, [leveraged, changed(preferred, "id", "O-20261215-pref")]).orders[1]["trade_symbol"] == "2881A.TW"
+
+
+def test_missing_book_names_the_fix(knowledge):
+    with pytest.raises(PaperOrderError, match="已登記的單不能刪，這個檔案要保留"):
+        load_orders(knowledge / "paper_orders.yaml", knowledge)
 
 
 def test_top_level_must_be_the_three_lists(knowledge):
@@ -208,10 +228,13 @@ def test_latest_stress_losses_match_the_risk_policy_table():
     assert {name: policy[cls.policy_row] for name, cls in STRESS_CLASSES.items()} == latest
 
 
-def test_stress_loss_uses_the_version_in_effect():
+def test_stress_loss_uses_the_version_in_effect(monkeypatch):
     assert stress_loss("tw_2x_etf", date(2026, 12, 10)) == 0.84
     with pytest.raises(ValueError, match="早於第一版壓力損失表"):
         stress_loss("tw_2x_etf", date(2026, 12, 9))
+    monkeypatch.setattr(paper_orders, "STRESS_LOSS", (*STRESS_LOSS, (date(2027, 3, 1), {"tw_2x_etf": 0.9})))
+    assert stress_loss("tw_2x_etf", date(2027, 2, 26)) == 0.84
+    assert stress_loss("tw_2x_etf", date(2027, 3, 1)) == 0.9
 
 
 # ---------------------------------------------------------------- First seen
@@ -233,7 +256,8 @@ def test_start_session_skips_an_unscheduled_closure():
 
 def test_history_keeps_the_first_seen_version_and_first_seen_of_each_field():
     versions = {
-        "a1": {"orders": [{"id": "O-1", "exit": {"stop": 1}}], "exclusions": [], "resumes": []},
+        "a1": {"orders": [{"id": "O-1", "exit": {"stop": 1}, "close_event": None}, {"id": ["bad"]}],
+               "exclusions": [], "resumes": []},
         "b2": "orders: [unclosed\n",
         "c3": {"orders": [{"id": "O-1", "exit": {"stop": 2}, "close_event": {"reason": "第一次"}}, {"id": "O-2"}],
                "exclusions": [], "resumes": [{"id": "R-1", "reason": "原因"}]},
@@ -287,7 +311,7 @@ def test_guard_blocks_editing_a_merged_order(path, value, field):
 
 def test_guard_blocks_editing_a_merged_resume():
     assert guard_changes(book(resumes=[RESUME]), book(resumes=[changed(RESUME, "reason", "改寫")])) == [
-        f"{RESUME['id']}: 已登記的resume不能改 ['reason']；改進出場條件要新開一張單"]
+        f"{RESUME['id']}: 已登記的resume不能改 ['reason']；要再恢復就追加新的 resume"]
 
 
 def test_close_event_may_be_added_once_and_never_changed():

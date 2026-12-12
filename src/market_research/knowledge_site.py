@@ -350,9 +350,9 @@ def render_source(name: str, text: str, link: Callable[[str], str], panel: str =
 
 
 def page_anchors(name: str, text: str) -> set[str]:
-    """The heading ids the published page for `knowledge/<name>` carries."""
+    """The ids a link can target on the published page for `knowledge/<name>`, folded sections included."""
     body, _ = render_source(name, text, lambda target: target)
-    return {html.unescape(anchor) for anchor in re.findall(r'<h[1-6] id="([^"]*)"', body)}
+    return {html.unescape(anchor) for anchor in re.findall(r' id="([^"]+)"', body)}
 
 
 def _nav(main: list[tuple[str, str]], reference: list[tuple[str, str]], current: str) -> str:

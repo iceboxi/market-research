@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -38,6 +39,7 @@ TOUCH_OPS = {"<=", ">="}
 EXIT_REQUIRED, EXIT_KEYS = {"stop", "max_horizon_sessions"}, {"stop", "target", "max_horizon_sessions"}
 RESUME_KEYS = {"id", "ledger", "reason", "policy"}
 MUTABLE_FIELDS = {"orders": {"close_event"}, "resumes": set()}
+GUARD_HINTS = {"orders": ("單", "改進出場條件要新開一張單"), "resumes": ("resume", "要再恢復就追加新的 resume")}
 
 
 @dataclass(frozen=True)
@@ -97,8 +99,8 @@ def _text(value, where):
 
 
 def _positive(value, where):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise PaperOrderError(f"{where} 要是大於 0 的數字")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise PaperOrderError(f"{where} 要是大於 0 的有限數字")
     return value
 
 
@@ -110,7 +112,7 @@ def _sessions(value, where):
 
 def _id(value, pattern, example):
     text = str(value)
-    match = pattern.match(text)
+    match = pattern.fullmatch(text)
     if not match:
         raise PaperOrderError(f"{text}: id 格式是 {example}（日期＋小寫英數與連字號）")
     try:
@@ -131,7 +133,7 @@ def _tw_symbol(value, where, index_ok):
     symbol = _text(value, where)
     if index_ok and symbol == INDEX_SYMBOL:
         return symbol
-    if not TW_SYMBOL.match(symbol):
+    if not TW_SYMBOL.fullmatch(symbol):
         allowed = "TAIEX 或台股代號" if index_ok else "台股代號（加權指數不能成交）"
         raise PaperOrderError(f"{where} 要是{allowed}，例如 0050.TW、00631L.TW、8299.TWO；美股等 T4")
     return symbol
@@ -169,9 +171,16 @@ def _check_stress(oid, stress, trade_symbol):
     if stress not in STRESS_CLASSES:
         raise PaperOrderError(f"{oid}: stress_class 要是 {sorted(STRESS_CLASSES)} 之一"
                               f"（對應 knowledge/{RISK_POLICY} 的壓力損失表）")
-    etf_code = TW_SYMBOL.match(trade_symbol).group(1).startswith("00")
+    code = TW_SYMBOL.fullmatch(trade_symbol).group(1)
+    etf_code = code.startswith("00")
     if etf_code != STRESS_CLASSES[stress].etf:
         kind = "ETF（代號 00 開頭）" if etf_code else "個股"
+        raise PaperOrderError(f"{oid}: {trade_symbol} 是{kind}，stress_class {stress} 對不上")
+    if etf_code and code[-1].isalpha() and code[-1] != "L":
+        raise PaperOrderError(f"{oid}: {trade_symbol} 不收：台股 ETF 只收大盤型和兩倍槓桿（L）；反向（R）等於做空，"
+                              "債券、期貨等 ETF 不在壓力損失表的台股類別")
+    if etf_code and code.endswith("L") != STRESS_CLASSES[stress].leveraged:
+        kind = "兩倍槓桿 ETF" if code.endswith("L") else "非槓桿 ETF"
         raise PaperOrderError(f"{oid}: {trade_symbol} 是{kind}，stress_class {stress} 對不上")
 
 
@@ -319,6 +328,8 @@ def load_orders(path: Path, knowledge_dir: Path) -> PaperBook:
     """Parse and check the book and its knowledge references; raise PaperOrderError naming the fix."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise PaperOrderError(f"讀不到 {path}（{error.strerror}）；已登記的單不能刪，這個檔案要保留") from None
     except yaml.YAMLError as error:
         raise PaperOrderError(f"{path.name} 不是有效的 YAML：{error}") from None
     if data is None:
@@ -365,12 +376,13 @@ def order_history(repo: Path, ref: str = "HEAD", path: Path = PAPER_ORDERS, run=
         seen = datetime.fromisoformat(committed)
         for section, items in sections.items():
             for item in items if isinstance(items, list) else []:
-                if not isinstance(item, dict) or not item.get("id"):
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
                     continue
                 record = history.setdefault(item["id"], {"section": section, "first_seen": seen, "commit": sha,
                                                          "entry": item, "field_first_seen": {}})
                 for key, value in item.items():
-                    record["field_first_seen"].setdefault(key, {"first_seen": seen, "commit": sha, "value": value})
+                    if value is not None:
+                        record["field_first_seen"].setdefault(key, {"first_seen": seen, "commit": sha, "value": value})
     return history, warnings
 
 
@@ -379,7 +391,7 @@ def order_history(repo: Path, ref: str = "HEAD", path: Path = PAPER_ORDERS, run=
 def guard_changes(base: PaperBook, head: PaperBook) -> list[str]:
     """Violations of 'merged records are never deleted or edited'; adding a close_event once is allowed."""
     violations = []
-    for section, label in (("orders", "單"), ("resumes", "resume")):
+    for section, (label, hint) in GUARD_HINTS.items():
         now = {item["id"]: item for item in getattr(head, section)}
         for item in getattr(base, section):
             rid = item["id"]
@@ -389,7 +401,7 @@ def guard_changes(base: PaperBook, head: PaperBook) -> list[str]:
             changed = sorted(key for key in set(item) | set(now[rid])
                              if key not in MUTABLE_FIELDS[section] and item.get(key) != now[rid].get(key))
             if changed:
-                violations.append(f"{rid}: 已登記的{label}不能改 {changed}；改進出場條件要新開一張單")
+                violations.append(f"{rid}: 已登記的{label}不能改 {changed}；{hint}")
             if "close_event" in item and item["close_event"] != now[rid].get("close_event"):
                 violations.append(f"{rid}: close_event 合併後不能再改或刪除")
     return violations
