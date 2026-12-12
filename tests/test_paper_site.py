@@ -48,16 +48,17 @@ NET = {"id": "O-20270104-net", "ledger": "experimental", "template": "single_leg
 class FakeUS:
     """us_fn over US_SESSIONS through 2027-01-14 (the last NYSE close before NOW): one price through the start."""
 
-    def __init__(self, prices, fail=()):
-        self.prices, self.fail, self.calls = prices, set(fail), []
+    def __init__(self, prices, fail=(), until=datetime(2027, 1, 14).date()):
+        self.prices, self.fail, self.until, self.calls = prices, set(fail), until, []
 
     def __call__(self, symbol, since):
         self.calls.append((symbol, since.isoformat()))
         if symbol in self.fail:
             raise ValueError(f"{symbol}: Yahoo 逾時")
         before, after = self.prices[symbol]
+        sessions = [s.date() for s in xcals.get_calendar("XNYS").sessions_in_range("2026-12-01", self.until)]
         rows = [(pd.Timestamp(day), *[before if i <= US_START else after] * 4)
-                for i, day in enumerate(US_SESSIONS) if since <= day <= datetime(2027, 1, 14).date()]
+                for i, day in enumerate(sessions) if since <= day]
         return pd.DataFrame(rows, columns=["date", "open", "high", "low", "close"]).set_index("date"), []
 
 
@@ -205,16 +206,42 @@ def test_a_us_order_runs_on_yahoo_bars_and_twd_x_and_shows_its_us_benchmarks(tmp
     payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (), us, fx_30)
     assert statuses(payload)[NET["id"]] == ("holding", "")
     assert sorted(us.calls) == [("CIBR", US_SINCE), ("NET", US_SINCE), ("SPY", US_SINCE)]
-    assert payload["fx"] == {"since": US_SINCE, "source": FX_SOURCE, "first": US_SINCE, "last": "2027-01-15"}
+    assert payload["fx"] == {"since": US_SINCE, "source": FX_SOURCE, "first": US_SINCE, "last": "2027-01-14"}
     assert payload["sources"]["NET"]["bars"] == {"source": BARS_SOURCE, "first": US_SINCE, "last": "2027-01-14"}
     experimental = payload["ledgers"][1]
     assert experimental["start"] == "2027-01-05"  # bought on the evening of 01-04, after its TW close
     assert experimental["nav"][-1]["nav"] == approx(1_000_000 - 100_000 + 120_000)  # TWD=X flat at 30
-    assert f"- TWD=X：{FX_SOURCE} {US_SINCE}～2027-01-15" in script.summary_lines(payload)
+    assert f"- TWD=X：{FX_SOURCE} {US_SINCE}～2027-01-14" in script.summary_lines(payload)
     page = build_and_read(repo, payload)
     cells = row_cells(page, NET["id"])
     assert (cells[6], cells[7], cells[8], cells[9]) == ("+20.00%", "+1.00%", "CIBR -5.00%", "+20.00%")
     assert BARS_SOURCE in page and "<td>TWD=X</td>" in page and "美股：手續費 0%" in page
+
+
+def test_a_missing_rate_skips_one_ledger_day_and_the_page_shows_the_last_evaluated_one(tmp_path):
+    repo = make_repo(tmp_path, [NET])
+    us = FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 100.0), "CIBR": (100.0, 100.0)})
+
+    def gap(since):
+        return {day: rate for day, rate in fx_30(since).items() if day != datetime(2027, 1, 6).date()}
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (), us, gap)
+    ledger = payload["ledgers"][1]
+    assert [p["date"] for p in ledger["nav"] if p["nav"] is None] == ["2027-01-07"]  # stands on NYSE 01-06
+    assert ledger["metrics"]["as_of"] == "2027-01-15"
+    page = build_and_read(repo, payload)
+    assert "1,020,000</div><div class=\"sub\">2027-01-15 收盤" in page
+    assert f"1 天無法評估，最近 2027-01-07：{NET['id']}：TWD=X 2027-01-06 沒有匯率" in page
+
+
+def test_a_weekend_run_holds_us_orders_at_the_last_nyse_close_before_the_tw_evaluation_day(tmp_path):
+    repo = make_repo(tmp_path, [NET])
+    saturday = datetime(2027, 1, 16, 12, 0, tzinfo=TPE)  # NYSE 01-15 closed at 05:00 today; TW stands on 01-15
+    us = FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 100.0), "CIBR": (100.0, 100.0)},
+                until=datetime(2027, 1, 15).date())
+    payload = script.run(repo, saturday, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (), us, fx_30)
+    net = next(o for o in payload["orders"] if o["id"] == NET["id"])
+    assert payload["as_of"] == "2027-01-15" and net["result"]["positions"][-1]["date"] == "2027-01-14"
+    assert payload["sources"]["NET"]["bars"]["last"] == "2027-01-14"
 
 
 def test_a_failed_twd_x_leaves_the_us_order_priced_in_dollars_and_the_ledger_not_evaluated(tmp_path):

@@ -98,6 +98,13 @@ def market_sessions(first: date, last: date, closed_sessions=(), market: str = "
     return [s.date() for s in sessions if s.date() not in closed]
 
 
+def nyse_close_before(day: date) -> date:
+    """The last NYSE session dated before `day`: it closed before `day`'s TW close (05:00 Taipei at the latest)."""
+    calendar = xcals.get_calendar(CALENDARS["us"])
+    session = calendar.date_to_session(pd.Timestamp(day), direction="previous")
+    return (calendar.previous_session(session) if session.date() >= day else session).date()
+
+
 def lookback(start: date, market: str = "tw") -> date:
     return xcals.get_calendar(CALENDARS[market]).session_offset(pd.Timestamp(start), -LOOKBACK_SESSIONS).date()
 
@@ -106,8 +113,12 @@ def _error(error: Exception) -> str:
     return f"{type(error).__name__}：{error}"
 
 
-def fetch(starts: dict[str, date], bars_fn: Callable, actions_fn: Callable, us_fn: Callable = load_us_bars):
-    """(bars, actions, sources) for every symbol; a failure is recorded, and the replay makes it not_evaluated."""
+def fetch(starts: dict[str, date], bars_fn: Callable, actions_fn: Callable, us_fn: Callable = load_us_bars,
+          us_last: date | None = None):
+    """(bars, actions, sources) for every symbol; a failure is recorded, and the replay makes it not_evaluated.
+
+    A US source's dates stop at `us_last`, the last session the replay reads; Yahoo may add a later or intraday row.
+    """
     bars, actions, sources = {}, {}, {}
     for symbol, start in sorted(starts.items()):
         market = market_of(symbol)
@@ -116,7 +127,10 @@ def fetch(starts: dict[str, date], bars_fn: Callable, actions_fn: Callable, us_f
         if market == "us":
             try:
                 frame, actions[symbol] = us_fn(symbol, since)
-                days = [pd.Timestamp(day).date() for day in frame.index]
+                days = [day for day in (pd.Timestamp(index).date() for index in frame.index)
+                        if us_last is None or day <= us_last]
+                if not days:
+                    raise ValueError(f"{symbol} 沒有 {since}～{us_last} 的日線")
                 bars[symbol] = frame
                 source["bars"] = {"source": BARS_SOURCE, "first": min(days).isoformat(), "last": max(days).isoformat()}
                 source["actions"] = {"count": len(actions[symbol])}
@@ -145,7 +159,8 @@ def fetch(starts: dict[str, date], bars_fn: Callable, actions_fn: Callable, us_f
     return bars, actions, sources
 
 
-def fetch_fx(starts: dict[str, date], fx_fn: Callable) -> tuple[dict | Exception | None, dict | None]:
+def fetch_fx(starts: dict[str, date], fx_fn: Callable, us_last: date | None = None
+             ) -> tuple[dict | Exception | None, dict | None]:
     """(TWD=X by date or the query's Exception, its source) from the earliest US lookback; (None, None) without US."""
     us = [lookback(start, "us") for symbol, start in starts.items() if market_of(symbol) == "us"]
     if not us:
@@ -157,8 +172,9 @@ def fetch_fx(starts: dict[str, date], fx_fn: Callable) -> tuple[dict | Exception
             raise ValueError(f"{FX_SYMBOL}: {since} 以後沒有匯率")
     except Exception as error:  # every US order's ledger days become not_evaluated
         return error, {"since": since.isoformat(), "error": _error(error)}
-    return rates, {"since": since.isoformat(), "source": FX_SOURCE, "first": min(rates).isoformat(),
-                   "last": max(rates).isoformat()}
+    shown = [day for day in rates if us_last is None or day <= us_last] or list(rates)
+    return rates, {"since": since.isoformat(), "source": FX_SOURCE, "first": min(shown).isoformat(),
+                   "last": max(shown).isoformat()}
 
 
 def run(repo: Path, now: datetime, bars_fn: Callable, actions_fn: Callable = load_actions, closed_sessions=(),
@@ -174,12 +190,14 @@ def payload(book: PaperBook, history: dict, now: datetime, bars_fn: Callable, ac
             closed_sessions=(), us_fn: Callable = load_us_bars, fx_fn: Callable = load_fx) -> dict:
     """paper.json for `history` (order_history's shape) through the last TW session complete at `now`.
 
-    US orders run through the last NYSE session complete at `now`, which closed before that TW close.
+    US orders run through the last NYSE session that closed before that TW close, so every order and the
+    ledgers stand at one cutoff even when the run is on a weekend or a TW holiday.
     """
-    lasts = {"tw": expected_complete_session("tw", now, closed_sessions), "us": expected_complete_session("us", now)}
+    tw_last = expected_complete_session("tw", now, closed_sessions)
+    lasts = {"tw": tw_last, "us": min(expected_complete_session("us", now), nyse_close_before(tw_last))}
     starts = symbol_starts(history, lasts, closed_sessions)
-    bars, actions, sources = fetch(starts, bars_fn, actions_fn, us_fn)
-    fx, fx_source = fetch_fx(starts, fx_fn)
+    bars, actions, sources = fetch(starts, bars_fn, actions_fn, us_fn, lasts["us"])
+    fx, fx_source = fetch_fx(starts, fx_fn, lasts["us"])
     sessions = market_sessions(first_start(history, lasts, closed_sessions), lasts["tw"], closed_sessions)
     us_starts = [start for symbol, start in starts.items() if market_of(symbol) == "us"]
     us_sessions = market_sessions(min(us_starts), lasts["us"], market="us") if us_starts else []

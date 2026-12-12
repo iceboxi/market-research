@@ -91,6 +91,13 @@ def kinds(entry):
     return [(e.date, e.kind, e.reason) for e in entry.result.events]
 
 
+def test_a_flow_on_a_not_evaluated_day_joins_the_next_evaluated_day():
+    from market_research.paper_ledger import NavPoint, _metrics
+    points = [NavPoint(D[0], 10_000.0, 0.0), NavPoint(D[1], None, None, False, "x"), NavPoint(D[2], 21_000.0, 0.0)]
+    metrics = _metrics(points, {D[0]: 10_000.0, D[1]: 10_000.0}, D[0], 0, None, False)
+    assert (metrics.as_of, metrics.cumulative_return) == (D[2], approx(0.05))  # 21,000 ÷ (10,000 + 10,000)
+
+
 # ---------------------------------------------------------------- entry checks
 
 def test_the_seventh_stock_order_is_rejected_by_the_risk_budget():

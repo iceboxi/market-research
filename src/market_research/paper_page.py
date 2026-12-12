@@ -73,7 +73,7 @@ def ledger_html(ledger: dict) -> str:
             f'<span class="asof">{_e(LEDGER_NOTES.get(name, ""))}</span></div>')
     if not ledger["nav"]:
         return f'<section class="panel">{head}<p class="sub">還沒有起算的單。</p></section>'
-    last = next((p for p in reversed(ledger["nav"]) if p["nav"] is not None), None)
+    last = next((p for p in ledger["nav"] if p["date"] == metrics["as_of"]), None)
     stats = [_stat("淨值", _money(last["nav"] if last else None), f"{metrics['as_of'] or '—'} 收盤"),
              _stat("累計報酬", _pct(metrics["cumulative_return"])),
              _stat("最大回撤", _pct(metrics["max_drawdown"])),
@@ -86,10 +86,11 @@ def ledger_html(ledger: dict) -> str:
         stats += [_stat("年化（TWR）", _pct(metrics["annualized_twr"])), _stat("XIRR", _pct(metrics["xirr"]))]
     rule = f"滿 6 個月、10 筆已結算才下結論（目前 {metrics['settled_orders']} 筆）" if name == "experimental" else "滿 6 個月才下結論"
     notes = [f'<span class="badge">{_e(metrics["conclusion"])}</span><span class="sub">{_e(rule)}</span>']
-    stuck = ledger["nav"][-1]
-    if stuck["nav"] is None:
-        notes.append(f'<p class="reason">{_e(stuck["date"])} 無法評估：{_e(stuck["not_evaluated"])}</p>')
-    if stuck["halted"]:
+    missing = [p for p in ledger["nav"] if p["nav"] is None]
+    if missing:
+        notes.append(f'<p class="reason">{len(missing)} 天無法評估，最近 {_e(missing[-1]["date"])}：'
+                     f'{_e(missing[-1]["not_evaluated"])}</p>')
+    if ledger["nav"][-1]["halted"]:
         notes.append('<p class="reason"><span class="badge watch">停止新增</span>從高點回撤到 −50%，新單要等 resume。</p>')
     for halt in ledger["halts"]:
         notes.append(f'<p class="sub">{_e(halt["date"])} 停止新增：淨值 {_money(halt["nav"])}，高點 {_money(halt["high_water"])}</p>')

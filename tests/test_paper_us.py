@@ -113,6 +113,11 @@ def test_the_us_loader_undoes_yahoos_split_adjustment_of_prices_and_dividends():
                        Action(date(2020, 8, 31), "split", share_factor=4.0)]
 
 
+def test_a_negative_us_dividend_raises():
+    with pytest.raises(ValueError, match="股利無效"):
+        load_us_bars("NET", date(2027, 1, 4), FakeTicker(yahoo([(date(2027, 1, 4), 10.0, -1.5, 0)])))
+
+
 @pytest.mark.parametrize("history, message", [
     (pd.DataFrame(), "Yahoo 沒有 2027-01-04 以後的日線"),
     (None, "Yahoo 沒有 2027-01-04 以後的日線"),
@@ -132,6 +137,8 @@ def test_the_fx_loader_keys_twd_x_by_its_own_date_and_drops_bad_rates():
     assert ticker.calls == ["TWD=X"]
     with pytest.raises(ValueError, match="TWD=X: Yahoo 沒有"):
         load_fx(date(2027, 1, 4), FakeTicker(pd.DataFrame()))
+    with pytest.raises(ValueError, match="沒有有效匯率"):
+        load_fx(date(2027, 1, 4), FakeTicker(yahoo([(date(2027, 1, 4), float("nan"), 0, 0)], tz="Europe/London")))
 
 
 # ---------------------------------------------------------------- one US order
@@ -216,7 +223,9 @@ def test_a_missing_twd_x_rate_makes_that_ledger_day_not_evaluated():
     report = build_us([us_rec(us_order("O-us"), U[0])], last=D[3], us_data=data, fx=fx_at(d2027_01_05=None))
     points = experimental(report).nav
     assert (points[1].date, points[1].nav, points[1].not_evaluated) == (D[2], None, "O-us：TWD=X 2027-01-05 沒有匯率")
-    assert points[2].nav is not None and experimental(report).metrics.as_of == D[1]
+    # one missing rate skips one day: the metrics go on to the last evaluated day, chained over the gap
+    metrics = experimental(report).metrics
+    assert (points[2].nav, metrics.as_of, metrics.cumulative_return) == (approx(1_010_000), D[3], approx(0.01))
     failed = build_us([us_rec(us_order("O-us"), U[0])], last=D[2], us_data=data, fx=ValueError("TWD=X: 逾時"))
     assert [p.not_evaluated for p in experimental(failed).nav] == ["O-us：TWD=X 查不到：TWD=X: 逾時"] * 2
 

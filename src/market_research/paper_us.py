@@ -49,8 +49,10 @@ def load_us_bars(symbol: str, since: date, ticker_factory: Callable | None = Non
     frame = pd.DataFrame({key: [float(price) * factor for price, factor in zip(raw[column], factors)]
                           for key, column in (("open", "Open"), ("high", "High"), ("low", "Low"), ("close", "Close"))},
                          index=pd.Index(days, name="date"))
-    actions = [Action(day, "cash_dividend", cash=float(amount) * factor)
-               for day, amount, factor in zip(days, raw["Dividends"], factors) if amount]
+    dividends = [(day, float(amount) * factor) for day, amount, factor in zip(days, raw["Dividends"], factors) if amount]
+    if any(not math.isfinite(cash) or cash < 0 for _, cash in dividends):
+        raise ValueError(f"{symbol}: Yahoo 股利無效：{dividends}")
+    actions = [Action(day, "cash_dividend", cash=cash) for day, cash in dividends]
     actions += [Action(day, "split", share_factor=ratio) for day, ratio in splits]
     return frame, sorted(actions, key=lambda action: (action.date, action.kind))
 
@@ -59,4 +61,7 @@ def load_fx(since: date, ticker_factory: Callable | None = None) -> dict[date, f
     """TWD per USD: TWD=X's close by its (London) date, from `since`."""
     raw = _history(FX_SYMBOL, since, ticker_factory)
     rates = {pd.Timestamp(index).date(): float(close) for index, close in zip(raw.index, raw["Close"])}
-    return {day: rate for day, rate in rates.items() if math.isfinite(rate) and rate > 0}
+    rates = {day: rate for day, rate in rates.items() if math.isfinite(rate) and rate > 0}
+    if not rates:
+        raise ValueError(f"{FX_SYMBOL}: Yahoo {since} 以後沒有有效匯率")
+    return rates

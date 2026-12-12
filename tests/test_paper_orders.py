@@ -166,6 +166,7 @@ def test_us_orders_load_with_us_classes_and_any_us_benchmark(knowledge):
     (changed(SINGLE, "stress_class", "us_index_etf"), "0050.TW 是台股，stress_class 要用"),
     (changed(US, "signal_symbol", "TAIEX"), "要在同一個市場"),
     (changed(US, "benchmark", "0050.TW"), "美股單的 benchmark 寫 SPY，或同類 ETF"),
+    (changed(US, "benchmark", "TAIEX"), "美股單的 benchmark 寫 SPY，或同類 ETF"),
     (changed(changed(changed(DCA, "trade_symbol", "SPY"), "signal_symbol", "SPY"), "stress_class", "us_index_etf"),
      "美股只收實驗帳本的 single_leg"),
     (changed(US, "trade_symbol", "TAIEX"), "加權指數不能成交"),

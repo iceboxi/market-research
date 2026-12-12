@@ -245,7 +245,8 @@ def check_order(order) -> None:
     if market == "us":
         if order["template"] != "single_leg":
             raise PaperOrderError(f"{oid}: 美股只收實驗帳本的 single_leg（驗證帳本是 0050 定期定額）")
-        if not isinstance(order["benchmark"], str) or not US_SYMBOL.fullmatch(order["benchmark"]):
+        benchmark = order["benchmark"]
+        if not isinstance(benchmark, str) or benchmark == INDEX_SYMBOL or not US_SYMBOL.fullmatch(benchmark):
             raise PaperOrderError(f"{oid}: 美股單的 benchmark 寫 {US_BENCHMARK}，或同類 ETF 的代號（例如資安寫 CIBR）；"
                                   f"{US_BENCHMARK} 一律會比")
     if order["template"] == "dca":

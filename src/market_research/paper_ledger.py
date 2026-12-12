@@ -410,27 +410,26 @@ def _months_later(day: date, months: int) -> date:
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
-def _complete(points: Sequence[NavPoint]) -> list[NavPoint]:
-    """The points up to the last complete day: metrics stop at the first not_evaluated day (#218)."""
-    complete = []
-    for point in points:
-        if point.nav is None:
-            break
-        complete.append(point)
-    return complete
+def _evaluated(points: Sequence[NavPoint]) -> list[NavPoint]:
+    """The days with a NAV. A missing TWD=X rate skips one day; a stuck order leaves every later day
+    not_evaluated, so its ledger's metrics stop at the last complete day (#218)."""
+    return [point for point in points if point.nav is not None]
 
 
 def _metrics(points: Sequence[NavPoint], flows: dict[date, float], start: date | None, settled: int,
              benchmark_return: float | None, needs_settled: bool) -> Metrics:
-    evaluated = _complete(points)
+    evaluated = _evaluated(points)
     if not evaluated:
         return Metrics(None, 0, None, None, None, None, None, benchmark_return, settled, "只記錄")
-    level, prev, peak, mdd = 1.0, 0.0, 1.0, 0.0
-    for point in evaluated:
-        level *= point.nav / (prev + flows.get(point.date, 0.0))
+    level, prev, peak, mdd, carried = 1.0, 0.0, 1.0, 0.0, 0.0
+    for point in points:
+        if point.nav is None:  # its flow joins the next evaluated day's
+            carried += flows.get(point.date, 0.0)
+            continue
+        level *= point.nav / (prev + carried + flows.get(point.date, 0.0))
         peak = max(peak, level)
         mdd = min(mdd, level / peak - 1)
-        prev = point.nav
+        prev, carried = point.nav, 0.0
     as_of = evaluated[-1].date
     days = (as_of - start).days
     annualized = rate = None
@@ -478,8 +477,8 @@ def _experimental(orders: list[_Order], sessions: Sequence[date], resume_days, r
     ledger.run(results_fn)
     tracks = [_Track(o, clock) for o in orders]
     points, halts, resumes = ledger.series(tracks)
-    complete = _complete(points)
-    as_of = complete[-1].date if complete else None
+    evaluated = _evaluated(points)
+    as_of = evaluated[-1].date if evaluated else None
     settled = sum(1 for t in tracks if as_of is not None and t.exit_at is not None and t.exit_at < (as_of, TW_CLOSE))
     benchmark_return = benchmark_fn(ledger.start, as_of) if as_of is not None else None
     flows = {ledger.start: EXPERIMENTAL_CAPITAL} if ledger.start else {}

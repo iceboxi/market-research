@@ -85,8 +85,10 @@ def render(data: dict, check: dict) -> str:
         lines.append(f"| {order['id']} | {order['status']} | {order['reason']} | {_pct(ret)} |")
     for ledger in data["ledgers"]:
         metrics = ledger["metrics"]
+        missing = [p["date"] for p in ledger["nav"] if p["nav"] is None]
         lines.append(f"\n{ledger['name']}：起算 {ledger['start']}，評估到 {metrics['as_of']}，"
-                     f"累計 {_pct(metrics['cumulative_return'])}")
+                     f"累計 {_pct(metrics['cumulative_return'])}，無法評估 {len(missing)} 天"
+                     + (f"（{'、'.join(missing)}）" if missing else ""))
     return "\n".join(lines) + "\n"
 
 
