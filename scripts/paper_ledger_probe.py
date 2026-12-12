@@ -20,7 +20,8 @@ from scripts.paper_ledger import live_sources, payload, summary_lines
 
 TPE = ZoneInfo("Asia/Taipei")
 # (merged at, order): each starts at the next TW open. Experimental starts are on or after the
-# first stress table (2026-12-10); 2330 goes ex-dividend on 2026-12-10, its start session.
+# first stress table (2026-12-10). 2330 goes ex-dividend on its start session (bought ex, no
+# dividend) and 8299 on 2026-12-15 (a dividend accrued while held).
 SAMPLE = (
     ("2026-09-30T18:00", {"id": "PROBE-0050-dca", "ledger": "verified", "template": "dca", "source": "-",
                           "signal_symbol": "0050.TW", "trade_symbol": "0050.TW", "stress_class": "tw_index_etf",

@@ -158,6 +158,8 @@ def test_the_workflow_runs_the_paper_step_without_new_writes_and_never_blocks_th
     assert workflow["permissions"] == {"contents": "read", "issues": "write"}
     assert workflow[True]["schedule"] == [{"cron": "40 7 * * 1-5"}]  # YAML 1.1 reads `on:` as True
     steps = workflow["jobs"]["build"]["steps"]
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout"))
+    assert checkout["with"]["fetch-depth"] == 0  # a shallow clone would give every order today's First seen
     names = [step.get("name") for step in steps]
     paper = steps[names.index("Replay paper orders")]
     assert "scripts.paper_ledger --out output" in paper["run"] and paper["if"] == "always()"

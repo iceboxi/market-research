@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # First seen of each prediction comes from main's history.
+          # First seen of each prediction and paper order comes from main's history.
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - run: uv python install 3.12
