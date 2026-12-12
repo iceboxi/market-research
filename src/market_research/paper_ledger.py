@@ -11,10 +11,13 @@ from dataclasses import dataclass, fields, is_dataclass
 from datetime import date, datetime
 import heapq
 import math
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
-from market_research.paper_orders import PaperBook, start_session, stress_loss
-from market_research.paper_replay import UNIT_CASH, Gate, OrderResult, always_enter
+import pandas as pd
+
+from market_research.corporate_actions import Action
+from market_research.paper_orders import TW_BENCHMARK, PaperBook, start_session, stress_loss
+from market_research.paper_replay import UNIT_CASH, Gate, OrderResult, always_enter, hold_benchmark, replay_order
 from market_research.rule_backtest import xirr
 
 EXPERIMENTAL_CAPITAL = 1_000_000.0
@@ -25,13 +28,9 @@ MAX_UNITS_PER_SYMBOL = 2
 HALT_DRAWDOWN = -0.50
 ANNUALIZE_AFTER_DAYS = 180
 CONCLUDE_AFTER_MONTHS, CONCLUDE_AFTER_SETTLED = 6, 10
-BENCHMARK_ORDER = {
-    "id": "BENCHMARK-0050", "ledger": "experimental", "template": "single_leg", "source": "",
-    "signal_symbol": "0050.TW", "trade_symbol": "0050.TW", "stress_class": "tw_index_etf", "units": 1,
-    "entry": {"kind": "next_open"}, "exit": {"stop": 0.0, "max_horizon_sessions": 10 ** 9}, "benchmark": "0050.TW",
-}
 
 ResultsFn = Callable[[dict, date, Callable[[dict, date], Gate], "date | None"], OrderResult]
+BenchmarkFn = Callable[[date, date], float | None]  # (start, as_of) → 0050 buy-and-hold return
 
 
 @dataclass(frozen=True)
@@ -156,7 +155,8 @@ def _orders(book: PaperBook, history: dict, sessions: Sequence[date], closed_ses
             oid, entry, record["first_seen"],
             _effective(record["first_seen"], sessions, closed_sessions),
             _effective(close["first_seen"], sessions, closed_sessions) if close else None,
-            edited=now is not None and _without_close(now) != _without_close(entry),
+            edited=now is not None and (_without_close(now) != _without_close(entry)
+                                        or (close is not None and now.get("close_event") != close["value"])),
             deleted=now is None,
         ))
     return orders
@@ -185,7 +185,10 @@ def _value_on(result: OrderResult, day: date) -> float | None:
 # ---------------------------------------------------------------- experimental ledger
 
 class _Track:
-    """An order's money in its ledger: nothing before the fill, its position while held, its proceeds after."""
+    """An order's money in its ledger: nothing before the fill, its position while held, its proceeds after.
+
+    Dividends paid while held count in the NAV but stay with the order until it closes (#218 計價).
+    """
 
     def __init__(self, order: _Order):
         result = order.result
@@ -207,7 +210,7 @@ class _Track:
         position = self.positions.get(day)
         if position is None:
             return None
-        return position.market_value + position.cash - UNIT_CASH, position.cash - UNIT_CASH
+        return position.market_value + position.cash - UNIT_CASH, -UNIT_CASH
 
 
 @dataclass(frozen=True)
@@ -220,7 +223,7 @@ class _State:
 
 
 class _Experimental:
-    def __init__(self, orders: list[_Order], sessions: Sequence[date], resume_days: dict[date, str]):
+    def __init__(self, orders: list[_Order], sessions: Sequence[date], resume_days: dict[date, list[str]]):
         self.orders, self.sessions, self.resume_days = orders, list(sessions), resume_days
         self.start = min((o.start for o in orders), default=None)
 
@@ -235,8 +238,8 @@ class _Experimental:
         for day in self.sessions:
             if self.start is None or day < self.start or (through is not None and day > through):
                 continue
-            if day in self.resume_days:
-                resumes.append(Resume(self.resume_days[day], day, halted))
+            for rid in self.resume_days.get(day, ()):
+                resumes.append(Resume(rid, day, halted))
                 if halted:
                     halted, high = False, None
             changes = [track.change(day) for track in tracks]
@@ -336,13 +339,19 @@ def _months_later(day: date, months: int) -> date:
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
-def _metrics(points: Sequence[NavPoint], flows: dict[date, float], start: date | None, settled: int,
-             benchmark_return: float | None, needs_settled: bool) -> Metrics:
-    evaluated = []
+def _complete(points: Sequence[NavPoint]) -> list[NavPoint]:
+    """The points up to the last complete day: metrics stop at the first not_evaluated day (#218)."""
+    complete = []
     for point in points:
         if point.nav is None:
             break
-        evaluated.append(point)
+        complete.append(point)
+    return complete
+
+
+def _metrics(points: Sequence[NavPoint], flows: dict[date, float], start: date | None, settled: int,
+             benchmark_return: float | None, needs_settled: bool) -> Metrics:
+    evaluated = _complete(points)
     if not evaluated:
         return Metrics(None, 0, None, None, None, None, None, benchmark_return, settled, "只記錄")
     level, prev, peak, mdd = 1.0, 0.0, 1.0, 0.0
@@ -383,7 +392,8 @@ def _verified(orders: list[_Order], sessions: Sequence[date], results_fn: Result
         started = [o for o in orders if o.start <= day]
         values = [_value_on(o.result, day) for o in started]
         if any(v is None for v in values):
-            reason = "；".join(f"{o.id}：{o.result.not_evaluated}" for o, v in zip(started, values) if v is None)
+            reason = "；".join(f"{o.id}：{o.result.not_evaluated or '沒有這天的持倉'}"
+                              for o, v in zip(started, values) if v is None)
             points.append(NavPoint(day, None, None, False, reason))
         else:
             cash = sum(next(p.cash for p in o.result.positions if p.date == day) for o in started)
@@ -391,42 +401,51 @@ def _verified(orders: list[_Order], sessions: Sequence[date], results_fn: Result
     return LedgerSummary("verified", start, tuple(points), _metrics(points, flows, start, 0, None, False))
 
 
-def _experimental(orders: list[_Order], sessions: Sequence[date], resume_days, results_fn) -> LedgerSummary:
+def _experimental(orders: list[_Order], sessions: Sequence[date], resume_days, results_fn: ResultsFn,
+                  benchmark_fn: BenchmarkFn) -> LedgerSummary:
     ledger = _Experimental(orders, sessions, resume_days)
     ledger.run(results_fn)
-    points, halts, resumes = ledger.series([_Track(o) for o in orders])
-    benchmark_return = None
-    last = next((p.date for p in reversed(points) if p.nav is not None), None)
-    if last is not None:
-        value = _value_on(results_fn(BENCHMARK_ORDER, ledger.start, always_enter, None), last)
-        benchmark_return = None if value is None else value / UNIT_CASH - 1
-    settled = sum(1 for o in orders if o.result.status == "closed")
+    tracks = [_Track(o) for o in orders]
+    points, halts, resumes = ledger.series(tracks)
+    complete = _complete(points)
+    as_of = complete[-1].date if complete else None
+    settled = sum(1 for t in tracks if as_of is not None and t.exit is not None and t.exit <= as_of)
+    benchmark_return = benchmark_fn(ledger.start, as_of) if as_of is not None else None
     flows = {ledger.start: EXPERIMENTAL_CAPITAL} if ledger.start else {}
     metrics = _metrics(points, flows, ledger.start, settled, benchmark_return, True)
     return LedgerSummary("experimental", ledger.start, tuple(points), metrics, tuple(halts), tuple(resumes))
 
 
-def build_ledgers(book: PaperBook, history: dict, results_fn: ResultsFn, sessions: Sequence[date],
-                  closed_sessions=()) -> LedgerReport:
+def build_ledgers(book: PaperBook, history: dict, sessions: Sequence[date], bars: Mapping[str, pd.DataFrame],
+                  actions: Mapping[str, list[Action] | Exception], closed_sessions=()) -> LedgerReport:
     """Both ledgers and every order, through the last of `sessions`.
 
     `history` is `order_history` on main and `book` the current file, for the 合併後改過 and 已刪除
-    marks. `results_fn(order, start, can_enter, close_session)` replays one order: `replay_order` over
-    the run's bars and actions, which must include 0050.TW from the earliest start. `sessions` are the
-    market's sessions without `closed_sessions`, the same calendar `start_session` uses.
+    marks. `sessions` are the market's sessions without `closed_sessions`, the calendar `start_session`
+    uses; `bars` and `actions` are what `replay_order` takes, with 0050.TW from the earliest start.
     """
     sessions = sorted(set(sessions))
+    if not sessions:
+        raise ValueError("sessions 是空的")
+
+    def results_fn(order, start, can_enter, close_session):
+        return replay_order(order, start, sessions, bars, actions, can_enter, close_session)
+
+    def benchmark_fn(start, as_of):
+        held = hold_benchmark(TW_BENCHMARK, start, [s for s in sessions if s <= as_of], bars, actions)
+        return None if held.not_evaluated else held.ret
+
     orders = _orders(book, history, sessions, closed_sessions)
     started = [o for o in orders if o.start is not None]
-    resume_days: dict[date, str] = {}
+    resume_days: dict[date, list[str]] = {}
     for rid, record in sorted(history.items(), key=lambda item: (item[1]["first_seen"], item[0])):
         if record["section"] == "resumes" and record["entry"].get("ledger") == "experimental":
             day = _effective(record["first_seen"], sessions, closed_sessions)
             if day is not None:
-                resume_days.setdefault(day, rid)
+                resume_days.setdefault(day, []).append(rid)
     ledgers = (
         _verified([o for o in started if o.entry["ledger"] == "verified"], sessions, results_fn),
         _experimental([o for o in started if o.entry["ledger"] == "experimental"], sessions, resume_days,
-                      results_fn),
+                      results_fn, benchmark_fn),
     )
     return LedgerReport(sessions[-1], ledgers, tuple(_entry(o) for o in orders))

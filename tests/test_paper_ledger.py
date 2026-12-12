@@ -12,7 +12,7 @@ from market_research import paper_orders
 from market_research.corporate_actions import Action
 from market_research.paper_ledger import Halt, Resume, build_ledgers
 from market_research.paper_orders import PaperBook
-from market_research.paper_replay import UNIT_CASH, replay_order
+from market_research.paper_replay import UNIT_CASH
 
 F = 0.001425
 STOCK_OUT = 1 - F - 0.003
@@ -69,17 +69,14 @@ def frame(rows):
     return pd.DataFrame(data, columns=["date", "open", "high", "low", "close"]).set_index("date")
 
 
-def build(records, last, data=None, book=None, sessions=None, actions=None):
-    sessions = sessions or [d for d in D if d <= last]
+def build(records, last, data=None, book=None, sessions=None, actions=None, closed_sessions=()):
+    sessions = [d for d in D if d <= last] if sessions is None else sessions
     orders = [r["entry"] for r in records if r["section"] == "orders"]
     data = {symbol: line(100) for symbol in {o["trade_symbol"] for o in orders} | {"0050.TW"}} | (data or {})
     bars = {symbol: frame(rows) for symbol, rows in data.items()}
     actions = {symbol: [] for symbol in data} | (actions or {})
-
-    def results_fn(entry, start, can_enter, close_session):
-        return replay_order(entry, start, sessions, bars, actions, can_enter, close_session)
     book = PaperBook(orders=tuple(orders)) if book is None else book
-    return build_ledgers(book, {r["entry"]["id"]: r for r in records}, results_fn, sessions)
+    return build_ledgers(book, {r["entry"]["id"]: r for r in records}, sessions, bars, actions, closed_sessions)
 
 
 def status(report):
@@ -157,11 +154,32 @@ def test_the_stress_table_in_effect_on_the_entry_day_decides(monkeypatch):
     assert status(report)["O-20270107-a"] == ("holding", "")
 
 
-def test_a_dividend_received_while_holding_is_ledger_cash():
-    report = build([rec(order("O-20270104-a"), D[0])], last=D[1], data={"2330.TW": line(100, 100, 95)},
-                   actions={"2330.TW": [Action(D[1], "cash_dividend", cash=5.0)]})
-    day1 = experimental(report).nav[1]
-    assert (day1.nav, day1.cash) == (approx(900_000 + SHARES_AT_100 * 100), approx(900_000 + SHARES_AT_100 * 5))
+def test_a_dividend_counts_in_the_nav_and_returns_to_cash_when_the_order_closes():
+    report = build([rec(order("O-20270104-a", max_horizon_sessions=3), D[0])], last=D[3],
+                   data={"2330.TW": line(100, 100, 95)}, actions={"2330.TW": [Action(D[1], "cash_dividend", cash=5.0)]})
+    nav = experimental(report).nav
+    assert (nav[1].nav, nav[1].cash) == (approx(900_000 + SHARES_AT_100 * 100), 900_000)
+    assert nav[3].cash == approx(900_000 + SHARES_AT_100 * 95 * STOCK_OUT + SHARES_AT_100 * 5)
+
+
+def test_cash_held_by_open_orders_cannot_fund_a_new_one():
+    etfs = [rec(order(f"O-20270104-{i:02d}", s, "tw_index_etf"), D[0]) for i, s in enumerate(INDEX_ETFS * 2)]
+    later = rec(order("O-20270106-a", "2330.TW"), D[2])
+    dividends = {s: [Action(D[1], "cash_dividend", cash=10.5)] for s in INDEX_ETFS}
+    report = build([*etfs, later], last=D[2], actions=dividends,
+                   data={s: line(100, 100, 89.5) | {D[1]: (89.5, 89.5)} for s in INDEX_ETFS})
+    assert experimental(report).nav[1].cash == 0
+    assert status(report)["O-20270106-a"][1].startswith("現金 0 不足 100,000")
+
+
+def test_holdings_are_valued_at_the_previous_close_not_the_entry_day_close():
+    five = [rec(order(f"O-20270104-{i}", s), D[0]) for i, s in enumerate(STOCKS[:5])]
+    sixth = rec(order("O-20270105-a", STOCKS[5]), D[1])
+    report = build([*five, sixth], last=D[1], data={s: line(100, 100, 110) for s in STOCKS[:5]})
+    held = 5 * SHARES_AT_100
+    assert (held * 100 * 0.97 + 97_000) / (500_000 + held * 100) < 0.60  # D0's close
+    assert (held * 110 * 0.97 + 97_000) / (500_000 + held * 110) > 0.60  # D1's close
+    assert status(report)["O-20270105-a"] == ("holding", "")
 
 
 # ---------------------------------------------------------------- halt and resume
@@ -216,6 +234,12 @@ def test_a_resume_while_not_halted_does_not_restart_the_high_water():
     assert [h.date for h in ledger.halts] == [D[17]]
 
 
+def test_only_the_first_of_two_resumes_on_one_day_applies():
+    records, data = halt_scenario()
+    ledger = experimental(build([*records, resume("R-20270201-b", D[21])], last=D[21], data=data))
+    assert ledger.resumes == (Resume("R-20270201-a", D[21], True), Resume("R-20270201-b", D[21], False))
+
+
 # ---------------------------------------------------------------- not_evaluated, edits and deletions
 
 def test_a_holding_order_without_data_makes_the_ledger_not_evaluated_and_defers_new_orders():
@@ -234,22 +258,46 @@ def test_a_holding_order_without_data_makes_the_ledger_not_evaluated_and_defers_
         [(D[4], "deferred", f"帳本 {D[3]} 無法評估"), (D[5], "deferred", f"帳本 {D[4]} 無法評估")]
 
 
+def test_metrics_stop_at_the_last_complete_day():
+    stale = rec(order("O-20270104-a", "2330.TW"), D[0])
+    closing = [rec(order(f"O-20270104-{c}", s, "tw_index_etf", max_horizon_sessions=2), D[0])
+               for c, s in zip("bcd", INDEX_ETFS)]
+    data = {"2330.TW": {d: row for d, row in line(100).items() if d <= D[1]}, "0050.TW": line(100, 100, 102, 104)}
+    full = experimental(build([stale, *closing], last=D[4], data=data))
+    early = experimental(build([stale, *closing], last=D[1], data=data))
+    assert full.metrics == early.metrics
+    assert (full.metrics.as_of, full.metrics.settled_orders) == (D[1], 0)
+    assert full.metrics.benchmark_return == approx(SHARES_AT_100 * 102 / UNIT_CASH - 1)
+
+
+def test_the_ledger_benchmark_buys_0050_like_an_order_benchmark():
+    data = {"0050.TW": {PRE: (100, 100), D[0]: (110, 110), D[1]: (110, 112)}}
+    report = build([rec(order("O-20270104-a"), D[0])], last=D[0], data=data)
+    assert experimental(report).metrics.benchmark_return == approx(1 / (1 + F) - 1)  # bought in the lock
+    report = build([rec(order("O-20270104-a"), D[0])], last=D[1], data=data)
+    order_benchmark = report.orders[0].result.benchmarks[0]
+    assert experimental(report).metrics.benchmark_return == approx(order_benchmark.ret)
+    assert order_benchmark.ret == approx(112 / (110 * (1 + F)) - 1)
+
+
 def test_deleted_and_edited_orders_count_in_their_first_seen_version():
     lost = order("O-20270104-a", "2330.TW")
     edited = order("O-20270104-b", "2317.TW", stop=95)
     closing = order("O-20270104-c", "2454.TW")
-    records = [rec(lost, D[0]), rec(edited, D[0]), rec(closing, D[0], close_day=D[2])]
+    tampered = order("O-20270104-d", "2303.TW")
+    records = [rec(lost, D[0]), rec(edited, D[0]), rec(closing, D[0], close_day=D[2]),
+               rec(tampered, D[0], close_day=D[2])]
     book = PaperBook(orders=(edited | {"exit": {"stop": 50, "max_horizon_sessions": 252}},
-                             closing | {"close_event": {"reason": "x"}}))
+                             closing | {"close_event": {"reason": "x"}}, tampered | {"close_event": {"reason": "y"}}))
     report = build(records, last=D[3], book=book, data={s: line(100, 100, 90) for s in STOCKS[:2]})
     marks = {o.id: (o.status, o.edited, o.deleted) for o in report.orders}
     assert marks == {"O-20270104-a": ("holding", False, True), "O-20270104-b": ("closed", True, False),
-                     "O-20270104-c": ("closed", False, False)}
+                     "O-20270104-c": ("closed", False, False), "O-20270104-d": ("closed", True, False)}
     assert ("exit_signal", "提前平倉") in [(k, r) for _, k, r in kinds(report.orders[2])]
     lost_pnl = SHARES_AT_100 * 90 - UNIT_CASH
     edited_pnl = SHARES_AT_100 * 90 * STOCK_OUT - UNIT_CASH  # stop 95 at D1's close, sold at D2's open
     closing_pnl = SHARES_AT_100 * 100 * STOCK_OUT - UNIT_CASH
-    assert experimental(report).nav[-1].nav == approx(1_000_000 + lost_pnl + edited_pnl + closing_pnl)
+    assert experimental(report).nav[-1].nav == approx(1_000_000 + lost_pnl + edited_pnl + 2 * closing_pnl)
 
 
 def test_an_order_merged_after_the_last_session_has_not_started():
@@ -261,6 +309,14 @@ def test_an_order_merged_after_the_last_session_has_not_started():
 def test_sessions_that_disagree_with_the_calendar_raise():
     with pytest.raises(ValueError, match="同一份交易日曆"):
         build([rec(order("O-20270105-a"), D[1])], last=D[2], sessions=[D[0], D[2]])
+    with pytest.raises(ValueError, match="sessions 是空的"):
+        build([], last=D[0], sessions=[])
+
+
+def test_a_closed_session_moves_the_start_to_the_next_open():
+    report = build([rec(order("O-20270105-a"), D[1])], last=D[2], sessions=[D[0], D[2]], closed_sessions=[D[1]])
+    assert next(o for o in report.orders).start == D[2]
+    assert kinds(report.orders[0]) == [(D[2], "buy", "")]
 
 
 # ---------------------------------------------------------------- metrics

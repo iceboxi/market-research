@@ -376,6 +376,15 @@ def _leg(run: _Replay, name, symbol, buys, sell_day, reinvest) -> BenchmarkResul
     return BenchmarkResult(name, symbol, invested, value, value / invested - 1 if invested else None)
 
 
+def hold_benchmark(symbol: str, start: date, sessions: Sequence[date], bars: Mapping[str, pd.DataFrame],
+                   actions: Mapping[str, list[Action] | Exception], amount: float = UNIT_CASH) -> BenchmarkResult:
+    """`amount` of `symbol` bought at `start`'s open and held through the last of `sessions`, priced like an
+    order's benchmark leg; cash dividends stay as cash."""
+    sessions = sorted({s for s in sessions if s >= start})
+    run = _Replay({"id": f"hold:{symbol}", "trade_symbol": None}, start, sessions, bars, actions)
+    return _leg(run, symbol, symbol, [(start, amount)], None, reinvest=False)
+
+
 def replay_order(order: dict, start: date, sessions: Sequence[date], bars: Mapping[str, pd.DataFrame],
                  actions: Mapping[str, list[Action] | Exception],
                  can_enter: Callable[[dict, date], Gate] = always_enter,
