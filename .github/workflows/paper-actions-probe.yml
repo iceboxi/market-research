@@ -1,13 +1,17 @@
-name: Paper ledger corporate actions probe
+name: Paper ledger live probe
 # #218 Go condition 2 (#249): FinMind dividend, split and reduction tables must load on Actions,
-# and a failed query must surface as unavailable. Read-only; anonymous FinMind calls only.
+# and a failed query must surface as unavailable. #255: sample orders, never registered, replayed
+# through the knowledge site's paper run on live sources. Read-only; anonymous FinMind calls only.
 on:
   workflow_dispatch:
   push:
     branches: ['**']  # tag pushes skip path filters; see docs/WORKFLOW_BRANCH_AUDIT.md E
     paths:
       - 'src/market_research/corporate_actions.py'
+      - 'src/market_research/paper_*.py'
       - 'scripts/paper_actions_probe.py'
+      - 'scripts/paper_ledger.py'
+      - 'scripts/paper_ledger_probe.py'
       - 'tests/test_corporate_actions.py'
       - '.github/workflows/paper-actions-probe.yml'
 permissions:
@@ -26,12 +30,17 @@ jobs:
         run: uv run --no-sync pytest tests/test_corporate_actions.py
       - name: Live FinMind probe (0050, TWSE, TPEx, reduction, forced failure)
         run: uv run --no-sync python -m scripts.paper_actions_probe --out paper_actions_output
+      - name: Live paper ledger probe (sample orders, TWSE, TPEx, TAIEX)
+        if: always()
+        run: uv run --no-sync python -m scripts.paper_ledger_probe --out paper_actions_output
       - name: Summary
         if: always()
         run: |
-          if [ -f paper_actions_output/paper_actions_probe.md ]; then
-            cat paper_actions_output/paper_actions_probe.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for report in paper_actions_probe paper_probe; do
+            if [ -f "paper_actions_output/$report.md" ]; then
+              cat "paper_actions_output/$report.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -39,5 +48,8 @@ jobs:
           path: |
             paper_actions_output/paper_actions_probe.json
             paper_actions_output/paper_actions_probe.md
+            paper_actions_output/paper_probe.json
+            paper_actions_output/paper_probe.html
+            paper_actions_output/paper_probe.md
           retention-days: 14
           if-no-files-found: warn

@@ -413,3 +413,4 @@ def test_the_report_serializes_to_json():
     assert data["ledgers"][1]["nav"][2]["nav"] is None and data["ledgers"][1]["nav"][1]["nav"] > 0
     assert {o["id"]: o["deleted"] for o in data["orders"]}["O-20270104-0"] is True
     assert data["orders"][0]["result"]["events"][0]["date"] == D[0].isoformat()
+    assert data["orders"][0]["order"] == order("O-20270104-0", STOCKS[0])

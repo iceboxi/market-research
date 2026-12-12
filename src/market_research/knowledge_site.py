@@ -1,7 +1,8 @@
 """Static pages for the `knowledge/` Markdown files, published next to the research site.
 
-Read-only presentation layer (#173, #211). `index.html` is the generated overview and
-`predictions.html` the generated predictions page; `knowledge/README.md` becomes `guide.html`
+Read-only presentation layer (#173, #211). `index.html` is the generated overview,
+`predictions.html` the generated predictions page and `paper.html` the paper orders page (#255);
+`knowledge/README.md` becomes `guide.html`
 and every other `knowledge/<name>.md` becomes `<name>.html`. Rendering covers the Markdown subset
 the knowledge base uses (headings, paragraphs, nested lists, pipe tables, fenced code,
 links, bold, strikethrough, inline code, `<br>` inside table cells); a line that is only an
@@ -23,6 +24,7 @@ import yaml
 
 from market_research.knowledge_dashboard import DashboardError, parse_dashboard, split_frontmatter
 from market_research.knowledge_views import overview_html, predictions_html, status_panel
+from market_research.paper_page import paper_html, paper_panel
 from market_research.research_site import CSS
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -30,6 +32,7 @@ DEFAULT_REPO_URL = "https://github.com/iceboxi/market-research"
 INDEX_SOURCE = "README.md"
 GUIDE_PAGE = "guide.html"
 LEDGER_SOURCE = "predictions.yaml"
+PAPER_SOURCE = "paper_orders.yaml"
 # h2 sections collapsed on topic and method pages: history, not the current state (#211).
 COLLAPSED_SECTIONS = ("數字快照", "證據紀錄", "更新紀錄", "應用紀錄")
 DATED_BULLET = re.compile(r"^- \*\*\d{4}-\d{2}-\d{2}")
@@ -417,11 +420,12 @@ def load_dashboard_data(path: Path | None) -> dict | None:
 
 def build_knowledge_site(src_dir: Path, out_dir: Path, *, repo_url: str = DEFAULT_REPO_URL,
                          sha: str = "", generated: datetime | None = None,
-                         data: dict | None = None) -> list[Path]:
-    """Write the overview, the predictions page and every `src_dir/*.md`; return the paths (index first).
+                         data: dict | None = None, paper: dict | None = None) -> list[Path]:
+    """Write the overview, the predictions and paper pages and every `src_dir/*.md`; return the paths (index first).
 
     `data` is the review run's dashboard.json; without it the overview and predictions page show
-    only what the frontmatter and the ledger hold. Topic pages are the files with frontmatter.
+    only what the frontmatter and the ledger hold. `paper` is the paper run's paper.json; without
+    it the paper page says the data is not updated. Topic pages are the files with frontmatter.
     """
     generated = generated or datetime.now(timezone.utc)
     sources = sorted(src_dir.glob("*.md"), key=lambda p: p.name)
@@ -445,16 +449,20 @@ def build_knowledge_site(src_dir: Path, out_dir: Path, *, repo_url: str = DEFAUL
     reference = [(rendered[n][0], rendered[n][2]) for n in sorted(rendered) if n not in dashboards and n != INDEX_SOURCE]
     if INDEX_SOURCE in rendered:
         reference.append((GUIDE_PAGE, "寫法"))
-    main = [("index.html", "總覽"), *topics, ("predictions.html", "預測")]
+    main = [("index.html", "總覽"), *topics, ("predictions.html", "預測"), ("paper.html", "模擬單")]
     ledger = _ledger(src_dir)
     run_url = (data or {}).get("run_url")
     run_link = f'<a href="{_e(run_url)}">排程執行紀錄</a>' if run_url else "排程沒有產生判定資料"
     generated_pages = [
         ("index.html", "總覽", overview_html(dashboards, data, ledger,
-                                            {n: (rendered[n][0], rendered[n][2]) for n in dashboards}, reference),
+                                            {n: (rendered[n][0], rendered[n][2]) for n in dashboards}, reference,
+                                            paper_panel(paper)),
          f'主題檔的 frontmatter、<a href="{_e(blob + LEDGER_SOURCE)}">預測紀錄</a>、{run_link}'),
         ("predictions.html", "預測", predictions_html(data, ledger, run_url),
          f'<a href="{_e(blob + LEDGER_SOURCE)}">預測紀錄</a>、{run_link}'),
+        ("paper.html", "模擬單", paper_html(paper),
+         f'<a href="{_e(blob + PAPER_SOURCE)}">模擬單登記</a>、'
+         + (f'模擬單回放（評估日 {_e(paper.get("as_of", "—"))}）' if paper else "這次沒有產生模擬單資料")),
     ]
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []

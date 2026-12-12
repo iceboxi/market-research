@@ -1,0 +1,167 @@
+"""#255: the paper run over real git history and fake sources, the 模擬單 page, and their degradation."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+from zoneinfo import ZoneInfo
+
+import exchange_calendars as xcals
+import pandas as pd
+import pytest
+import yaml
+
+from market_research import provider as provider_module
+from market_research.corporate_actions import CorporateActionsUnavailable
+from market_research.knowledge_site import build_knowledge_site
+from market_research.paper_page import BANNER, DELETED, LEVELS_LABEL, STALE
+from scripts import paper_ledger as script
+from scripts.build_knowledge_site import main as build_site
+
+ROOT = Path(__file__).resolve().parents[1]
+TPE = ZoneInfo("Asia/Taipei")
+NOW = datetime(2027, 1, 15, 20, 0, tzinfo=TPE)
+MERGED = "2027-01-04T18:00:00+08:00"  # next TW open: 2027-01-05, after the first stress table (2026-12-10)
+SESSIONS = [s.date() for s in xcals.get_calendar("XTAI").sessions_in_range("2026-12-01", "2027-01-15")]
+START = SESSIONS.index(datetime(2027, 1, 5).date())
+SINCE = SESSIONS[START - 10].isoformat()
+DCA = {"id": "O-20261201-0050-dca", "ledger": "verified", "template": "dca", "source": "topic.md#主題",
+       "signal_symbol": "0050.TW", "trade_symbol": "0050.TW", "stress_class": "tw_index_etf", "units": 1,
+       "benchmark": "0050.TW"}
+SINGLE = {"id": "O-20261201-2330", "ledger": "experimental", "template": "single_leg", "source": "topic.md#理由",
+          "signal_symbol": "2330.TW", "trade_symbol": "2330.TW", "stress_class": "tw_stock", "units": 1,
+          "entry": {"kind": "next_open"}, "exit": {"stop": 900, "target": 1300, "max_horizon_sessions": 60},
+          "benchmark": "0050.TW"}
+
+
+def git(repo, *args, when=None):
+    env = {**os.environ, **({"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when} if when else {})}
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True, env=env)
+
+
+def commit(repo, orders, when):
+    (repo / "knowledge" / "paper_orders.yaml").write_text(
+        yaml.safe_dump({"orders": orders, "exclusions": [], "resumes": []}, allow_unicode=True, sort_keys=False),
+        encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "orders", when=when)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    (tmp_path / "knowledge").mkdir()
+    git(tmp_path, "init", "-b", "main")
+    commit(tmp_path, [DCA, SINGLE], MERGED)
+    return tmp_path
+
+
+class FakeBars:
+    """bars_fn over SESSIONS: one price per symbol through 2027-01-05, the start, and another after it."""
+
+    def __init__(self, prices, fail=()):
+        self.prices, self.fail, self.sources, self.calls = prices, set(fail), {}, []
+
+    def __call__(self, symbol, since):
+        self.calls.append((symbol, since.isoformat()))
+        if symbol in self.fail:
+            raise ValueError(f"{symbol}: 官方日線逾時")
+        self.sources[symbol] = {"source": "fake_official"}
+        before, after = self.prices[symbol]
+        rows = [(pd.Timestamp(day), *[before if i <= START else after] * 4)
+                for i, day in enumerate(SESSIONS) if day >= since]
+        return pd.DataFrame(rows, columns=["date", "open", "high", "low", "close"]).set_index("date")
+
+
+def no_actions(symbol, since):
+    return []
+
+
+def statuses(payload):
+    return {o["id"]: (o["status"], o["reason"]) for o in payload["orders"]}
+
+
+def test_a_run_on_fake_sources_writes_paper_json_and_the_page(repo, tmp_path):
+    bars = FakeBars({"0050.TW": (60.0, 60.0), "2330.TW": (1000.0, 1000.0)})
+    payload = script.run(repo, NOW, bars, no_actions)
+    assert json.loads(json.dumps(payload, allow_nan=False))["as_of"] == "2027-01-15"
+    assert statuses(payload) == {DCA["id"]: ("holding", ""), SINGLE["id"]: ("holding", "")}
+    assert sorted(bars.calls) == [("0050.TW", SINCE), ("2330.TW", SINCE)]
+    assert payload["sources"]["2330.TW"] == {"since": SINCE, "bars": {"source": "fake_official", "first": SINCE,
+                                                                      "last": "2027-01-15"}, "actions": {"count": 0}}
+    out = tmp_path / "site"
+    build_knowledge_site(repo / "knowledge", out, paper=payload)
+    page = (out / "paper.html").read_text(encoding="utf-8")
+    for text in (BANNER, LEVELS_LABEL, SINGLE["id"], "持有", "失效：收盤 ≤ 900；目標：收盤 ≥ 1300；最長 60 個交易日",
+                 "fake_official", "TaiwanStockDividend", "評估日 2027-01-15，產生於 2027-01-15 20:00（台北）",
+                 "買進 0.1425%；賣出 0.1425% ＋ 證交稅（ETF 0.1%、股票 0.3%）", "零股照比例計",
+                 "實驗帳本（未驗證）", "滿 180 天才算"):
+        assert text in page, text
+    overview = (out / "index.html").read_text(encoding="utf-8")
+    assert '<a href="paper.html" aria-current="false">模擬單</a>' in overview and BANNER in overview
+
+
+def test_a_failed_symbol_marks_its_orders_not_evaluated_and_the_page_still_builds(repo, tmp_path):
+    def actions(symbol, since):
+        if symbol == "0050.TW":
+            raise CorporateActionsUnavailable("FinMind TaiwanStockDividend：HTTPStatusError：402")
+        return []
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0)}, fail={"2330.TW"}), actions)
+    status = statuses(payload)
+    assert status[SINGLE["id"]] == ("not_evaluated", "2330.TW 沒有日線")
+    assert status[DCA["id"]][0] == "not_evaluated" and "公司行動查不到" in status[DCA["id"]][1]
+    assert script.summary_lines(payload) == [
+        f"- 0050.TW：行情 fake_official {SINCE}～2027-01-15；公司行動 失敗（CorporateActionsUnavailable："
+        "FinMind TaiwanStockDividend：HTTPStatusError：402）",
+        "- 2330.TW：行情 失敗（ValueError：2330.TW: 官方日線逾時）；公司行動 0 筆"]
+    build_knowledge_site(repo / "knowledge", tmp_path / "site", paper=payload)
+    page = (tmp_path / "site" / "paper.html").read_text(encoding="utf-8")
+    assert "無法評估" in page and "失敗：ValueError：2330.TW: 官方日線逾時" in page
+
+
+def test_a_deleted_order_is_shown_and_still_counted(repo):
+    commit(repo, [DCA], "2027-01-06T18:00:00+08:00")
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0), "2330.TW": (1000.0, 950.0)}), no_actions)
+    entry = next(o for o in payload["orders"] if o["id"] == SINGLE["id"])
+    assert (entry["deleted"], entry["status"]) == (True, "holding")
+    experimental = payload["ledgers"][1]
+    assert experimental["nav"][-1]["nav"] < 1_000_000 - 4_000  # the deleted order's −5% stays in the ledger
+    page = build_and_read(repo, payload)
+    assert DELETED in page
+
+
+def build_and_read(repo, payload):
+    out = repo / "_site"
+    build_knowledge_site(repo / "knowledge", out, paper=payload)
+    return (out / "paper.html").read_text(encoding="utf-8")
+
+
+def test_a_failed_run_writes_a_failed_receipt_and_the_site_degrades(tmp_path, monkeypatch):
+    class Unreachable:
+        def unscheduled_closures(self, market, now):
+            raise RuntimeError("證交所休市公告逾時")
+    monkeypatch.setattr(provider_module, "RoutedDailyProvider", Unreachable)
+    out = tmp_path / "output"
+    assert script.main(["--out", str(out)]) == 1
+    receipt = json.loads((out / "paper_receipt.json").read_text(encoding="utf-8"))
+    assert receipt == {"status": "failed", "error_type": "RuntimeError", "reason": "證交所休市公告逾時"}
+    assert not (out / "paper.json").exists()
+    site = tmp_path / "site"
+    assert build_site(["--src", str(ROOT / "knowledge"), "--out", str(site), "--paper", str(out / "paper.json")]) == 0
+    page = (site / "paper.html").read_text(encoding="utf-8")
+    assert BANNER in page and STALE in page
+    assert (site / "index.html").exists() and (site / "predictions.html").exists() and (site / "risk-policy.html").exists()
+
+
+def test_the_workflow_runs_the_paper_step_without_new_writes_and_never_blocks_the_site():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/knowledge-site.yml").read_text(encoding="utf-8"))
+    assert workflow["permissions"] == {"contents": "read", "issues": "write"}
+    assert workflow[True]["schedule"] == [{"cron": "40 7 * * 1-5"}]  # YAML 1.1 reads `on:` as True
+    steps = workflow["jobs"]["build"]["steps"]
+    names = [step.get("name") for step in steps]
+    paper = steps[names.index("Replay paper orders")]
+    assert "scripts.paper_ledger --out output" in paper["run"] and paper["if"] == "always()"
+    assert "env" not in paper  # no token: the run reads public sources only
+    assert names.index("Replay paper orders") < names.index("Build knowledge site")
+    assert "--paper output/paper.json" in steps[names.index("Build knowledge site")]["run"]
+    assert set(workflow["jobs"]) == {"build", "pages"}
