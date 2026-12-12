@@ -215,6 +215,8 @@ def check_order(order) -> None:
             raise PaperOrderError(f"{oid}: dca 每月第一個交易日開盤投入，不寫 entry 和 exit")
         if signal != trade:
             raise PaperOrderError(f"{oid}: dca 沒有訊號，signal_symbol 要和 trade_symbol 相同")
+        if "close_event" in order:
+            raise PaperOrderError(f"{oid}: dca 沒有提前平倉（#218 只定義 single_leg 的 close_event）")
     else:
         if "entry" not in order or "exit" not in order:
             raise PaperOrderError(f"{oid}: single_leg 要寫 entry（進場）和 exit（出場）")
