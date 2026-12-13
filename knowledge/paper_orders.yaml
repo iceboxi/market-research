@@ -13,17 +13,6 @@ orders:
     stress_class: tw_index_etf
     units: 1
     benchmark: 0050.TW
-  - id: O-20261213-0050-drop5
-    ledger: experimental
-    template: single_leg
-    source: market-tw.md#o-20261213-0050-drop5
-    signal_symbol: TAIEX
-    trade_symbol: 0050.TW
-    stress_class: tw_index_etf
-    units: 1
-    entry: {kind: next_open}
-    exit: {stop: 35442.41, target: 39385, max_horizon_sessions: 21}
-    benchmark: 0050.TW
   - id: O-20261213-ftnt-expectation
     ledger: experimental
     template: single_leg
@@ -32,7 +21,7 @@ orders:
     trade_symbol: FTNT
     stress_class: us_stock
     units: 1
-    entry: {kind: touch, op: "<=", level: 164.58, valid_sessions: 15}
+    entry: {kind: touch, op: "<=", level: 164.58, valid_sessions: 14}
     exit: {stop: 118.84, max_horizon_sessions: 125}
     benchmark: CIBR
 exclusions:
