@@ -3,7 +3,27 @@
 # 已合併的單和 resume 不能刪、不能改；要提前平倉，就在單上追加一次 close_event（只寫 reason）。
 # 主題檔 dashboard 中 state: active 的規則，每條都要有 rule 指向它的單，或列在 exclusions 並寫原因。
 # 欄位與檢查：src/market_research/paper_orders.py。
-orders: []
+orders:
+  - id: O-20261213-0050-dca
+    ledger: verified
+    template: dca
+    source: market-tw.md#o-20261213-0050-dca
+    signal_symbol: 0050.TW
+    trade_symbol: 0050.TW
+    stress_class: tw_index_etf
+    units: 1
+    benchmark: 0050.TW
+  - id: O-20261213-ftnt-expectation
+    ledger: experimental
+    template: single_leg
+    source: cybersecurity-pqc.md#o-20261213-ftnt-expectation
+    signal_symbol: FTNT
+    trade_symbol: FTNT
+    stress_class: us_stock
+    units: 1
+    entry: {kind: touch, op: "<=", level: 164.58, valid_sessions: 14}
+    exit: {stop: 118.84, max_horizon_sessions: 125}
+    benchmark: CIBR
 exclusions:
   - rule: {file: market-tw.md, name: 高波動事件後首日不追開盤}
     reason: 這條規則看開盤後前 15 分鐘守不守住開盤價，要盤中資料才能判斷，模擬單只用日線；它也只是進場時點的濾網，沒有自己的進出場價位和部位，single_leg 和 dca 模板都表達不了。
