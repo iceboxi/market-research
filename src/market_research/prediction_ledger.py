@@ -25,7 +25,7 @@ WEEKLY_SYMBOL, WEEKLY_HORIZON = "TAIEX", 5
 MAX_HORIZON = 252
 ID_RE = re.compile(r"^[A-Z]-\d{8}-[a-z0-9-]+$")
 ENTRY_KEYS = {"id", "trigger", "event", "event_time", "method", "method_version", "reasoning",
-              "claim", "horizon_sessions", "probability", "decision", "written_at", "withdrawn", "review"}
+              "claim", "horizon_sessions", "probability", "samples", "decision", "written_at", "withdrawn", "review"}
 REQUIRED = {"id", "trigger", "method", "reasoning", "claim", "horizon_sessions", "probability"}
 CLAIM_KEYS = {"return": {"kind", "symbol", "op", "threshold_pct"},
               "close_at_check": {"kind", "symbol", "op", "level"},
@@ -36,6 +36,11 @@ DECISION_KEYS = {"rule", "if_hit", "if_miss"}
 # From this id date on, a prediction names the knowledge-base decision rule it tests and is more
 # than a bare up/down call (user feedback 2026-11-20: direction alone cannot be acted on).
 ACTIONABLE_FROM = date(2026, 11, 22)
+# From this id date on, a high probability shows the past days it rests on (user decision 2026-12-24:
+# only 4 of the first 9 predictions judged at 0.70 or above were hits).
+SAMPLES_FROM = date(2026, 12, 24)
+HIGH_PROBABILITY = 0.70
+SAMPLE_KEYS = {"condition", "days", "rate"}
 
 
 class LedgerError(ValueError):
@@ -119,6 +124,20 @@ def _check_decision(pid, decision):
                           "（命中、未命中時這條規則怎麼走）")
 
 
+def _check_samples(pid, samples):
+    where = f"{pid}: samples"
+    if not isinstance(samples, list) or not samples:
+        raise LedgerError(f"{where} 至少要寫一組條件相近的歷史樣本")
+    for sample in samples:
+        if (not isinstance(sample, dict) or set(sample) != SAMPLE_KEYS
+                or not str(sample["condition"] or "").strip()):
+            raise LedgerError(f"{where} 每組要寫 condition（條件）、days（筆數）和 rate（符合預測條件的比例）")
+        if isinstance(sample["days"], bool) or not isinstance(sample["days"], int) or sample["days"] < 1:
+            raise LedgerError(f"{where} 的 days 要是 1 以上的整數")
+        if not 0 <= _number(sample["rate"], f"{where} 的 rate") <= 1:
+            raise LedgerError(f"{where} 的 rate 要在 0 到 1 之間")
+
+
 def _check_review(pid, review, manual):
     allowed = {"date", "cause", "note", "action"} | ({"outcome"} if manual else set())
     if not isinstance(review, dict) or not {"date", "cause", "note", "action"} <= set(review) <= allowed:
@@ -175,6 +194,11 @@ def check_entry(entry, symbols):
         if claim["kind"] == "return" and claim["threshold_pct"] == 0:
             raise LedgerError(f"{pid}: 只預測漲跌對應不到動作；改寫成觸價（held）、幅度（close_at_check，"
                               "或門檻不是 0 的 return）或區間（range）")
+    if _written_on(pid) >= SAMPLES_FROM and probability >= HIGH_PROBABILITY and "samples" not in entry:
+        raise LedgerError(f"{pid}: 機率 {HIGH_PROBABILITY:.2f} 以上要寫 samples（條件相近的歷史樣本筆數和比例）；"
+                          f"找不到樣本就把機率降到 {HIGH_PROBABILITY:.2f} 以下")
+    if "samples" in entry:
+        _check_samples(pid, entry["samples"])
     if "decision" in entry:
         _check_decision(pid, entry["decision"])
     if "written_at" in entry:

@@ -116,3 +116,29 @@ def test_a_bare_up_down_call_is_rejected_from_11_22():
         check_entry(draft, SYMBOLS)
     check_entry({**draft, "claim": {**draft["claim"], "threshold_pct": 3}}, SYMBOLS)  # a magnitude is fine
     check_entry(copy.deepcopy(VALID), SYMBOLS)  # entries written before 11/22 keep their format
+
+
+SAMPLE = {"condition": "ATR ≥ 3%、當天跌 3% 以上", "days": 52, "rate": 0.77}
+
+
+def test_a_high_probability_from_12_24_shows_its_samples():
+    # A real 0.75 call that missed; nothing in its fields said how many past days backed the number.
+    past = next(e for e in load_ledger(LEDGER, SYMBOLS) if e["id"] == "P-20261121-39385")
+    assert past["probability"] == 0.75
+    today = {**past, "id": "P-20261224-39385", "decision": DECISION}
+    with pytest.raises(LedgerError, match="0.70 以上要寫 samples"):
+        check_entry(today, SYMBOLS)
+    with pytest.raises(LedgerError, match="0.70 以上要寫 samples"):
+        check_entry({**today, "probability": 0.7}, SYMBOLS)
+    check_entry({**today, "samples": [SAMPLE]}, SYMBOLS)
+    check_entry({**today, "probability": 0.69}, SYMBOLS)
+    check_entry({**today, "id": "P-20261223-39385"}, SYMBOLS)
+
+
+@pytest.mark.parametrize("samples,message", [
+    ([], "至少要寫一組"), (None, "至少要寫一組"), ([{"condition": "x", "days": 5}], "每組要寫"),
+    ([{**SAMPLE, "condition": " "}], "每組要寫"), ([{**SAMPLE, "days": 0}], "1 以上的整數"),
+    ([{**SAMPLE, "rate": 77}], "0 到 1 之間")])
+def test_bad_samples_fail_with_the_fix(samples, message):
+    with pytest.raises(LedgerError, match=message):
+        check_entry({**VALID, "samples": samples}, SYMBOLS)
