@@ -12,6 +12,8 @@
 | 日期 | 事件 | 主題 | 來源 | 要驗證什麼 | 事件前後要做的事 |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-25 | 行憲紀念日，台股休市；美股耶誕節休市 | [台股大盤](market-tw.md) | [證交所 115 年休市日期](https://www.twse.com.tw/zh/trading/holiday.html)、[NYSE 休市日](https://www.nyse.com/markets/hours-calendars) | 12/21–12/28 只有 5 個台股交易日，`W-20261219-taiex` 的檢查日是 12/28 | 無 |
+| 日期待確認 | 川普簽署或否決美國晶片出口管制法案（Export Controls Modernization Act，國會 12/21 通過） | [台股大盤](market-tw.md) | [ABC News](https://abcnews.com/Politics/trump-noncommittal-signing-chip-export-control-bill-congress/story?id=139132170)，轉述 | 輝達、台積電的先進晶片出貨會不會受限 | 沒有預定時間，不寫事件預測；有結果後寫進 `P-20261223-34848` 的回顧 |
+| 日期待確認（媒體說最快年底前） | 國安基金上限提高到 1 兆元，院會二、三讀 | [台股大盤](market-tw.md) | [經濟日報](https://money.udn.com/money/story/5612/9957572)，轉述 | 新額度何時生效 | 三讀後更新「政策」訊號 |
 | 2026-12-29（待確認） | 華邦電高雄 Module B 動工 | [記憶體](memory.md) | 媒體轉述（記憶體證據紀錄 2026-11-03）；公司公告未查到 | 擴產紀律：動工時間和量產時間 | 動工後查公司公告，補量產時間 |
 | 2027-01-01 | CNSA 2.0 新採購門檻生效 | [資安 PQC](cybersecurity-pqc.md) | [NSA 新聞稿](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)、EO 14412（資安 PQC 證據紀錄 2026-12-02，轉述） | 門檻有沒有延後或豁免（失效條件第 1 列） | 生效前後查 NSA、白宮公告 |
 | 2027-01 初（待確認） | Tesla 第四季交車數 | [Tesla](tesla-spacex.md) | Tesla IR，日期還沒公布 | 合併破局之後的 TSLA | 公布後對照 `P-20261209-tsla-hold-331`、`P-20261209-tsla-back-385` 的理由 |
