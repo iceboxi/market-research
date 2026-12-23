@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from pytest import approx
 
-from market_research.paper_ledger import build_ledgers
+from market_research.paper_ledger import MissingBars, build_ledgers
 from market_research.paper_orders import PaperBook
 from market_research.paper_replay import UNIT_CASH, replay_order
 from market_research.paper_us import load_fx, load_us_bars
@@ -271,3 +271,54 @@ def test_us_and_tw_orders_see_nothing_after_the_tw_close_they_are_judged_on():
     for entry in early.orders:
         same = next(o for o in full.orders if o.id == entry.id)
         assert [e for e in same.result.events if e.date < cut] == list(entry.result.events)
+
+
+# ---------------------------------------------------------------- missing daily bars (#268)
+
+def without(rows, *days):
+    return {day: row for day, row in rows.items() if day not in days}
+
+
+def gapped(us_data, last=D[6], us_last=U[4], entry=None):
+    report = build_us([us_rec(entry or us_order("O-20270104-net", benchmark="CIBR"), U[0])], last,
+                      {"NET": us_rows(100), "SPY": us_rows(100), "CIBR": us_rows(100)} | us_data, fx_at(), us_last=us_last)
+    return report, report.orders[0]
+
+
+@pytest.mark.parametrize("days", [(), (U[1],), (U[1], U[3])])
+def test_sessions_without_a_bar_between_two_bars_are_named(days):
+    _, entry = gapped({"NET": without(us_rows(100), *days)})
+    assert entry.missing_bars == ((MissingBars("NET", days),) if days else ())
+    assert entry.status == "holding"
+
+
+def test_missing_last_bars_stay_a_stale_series_and_are_not_named_twice():
+    _, entry = gapped({"NET": without(us_rows(100), U[1], *U[4:])})
+    assert (entry.status, entry.reason) == ("not_evaluated", f"NET 日線只到 {U[3]}，應該有 {U[4]}")
+    assert entry.missing_bars == (MissingBars("NET", (U[1],)),)
+    later = us_rows(100)
+    _, today = gapped({"NET": without(later, U[4])})  # Yahoo already has the day after the evaluation day
+    assert today.status == "not_evaluated" and today.missing_bars == ()
+
+
+def test_a_benchmark_gap_is_named_and_changes_no_trade_or_nav():
+    prices = {"NET": us_rows(100, {U[2]: 110})}
+    full, whole = gapped(prices)
+    part, entry = gapped(prices | {"CIBR": without(us_rows(100), U[2])})
+    assert (whole.missing_bars, entry.missing_bars) == ((), (MissingBars("CIBR", (U[2],)),))
+    assert entry.result == whole.result and entry.result.ret == approx(0.10)
+    assert part.ledgers == full.ledgers
+
+
+def test_a_gap_that_hides_a_touch_is_named():
+    entry = us_order("O-20270104-net") | {"entry": {"kind": "touch", "op": "<=", "level": 95, "valid_sessions": 20}}
+    dip = us_rows(100, {U[2]: 90, U[3]: 100})
+    assert gapped({"NET": dip}, entry=entry)[1].status == "holding"
+    _, hidden = gapped({"NET": without(dip, U[2])}, entry=entry)
+    assert (hidden.status, hidden.missing_bars) == ("waiting", (MissingBars("NET", (U[2],)),))
+
+
+def test_a_gap_after_the_order_ended_is_not_named():
+    entry = us_order("O-20270104-net", max_horizon_sessions=1)
+    _, closed = gapped({"NET": without(us_rows(100), U[3])}, entry=entry)
+    assert (closed.status, closed.missing_bars) == ("closed", ())
