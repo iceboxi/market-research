@@ -14,6 +14,7 @@
 | [method-forced-selling.md](method-forced-selling.md) | 方法：被迫賣出階段判斷與 P×Q 選股 |
 | [backtest-memory-rules.md](backtest-memory-rules.md) | 回測：固定標準 v1、v2 套用在南亞科、華邦電、群聯的結果 |
 | [backtest-rules.md](backtest-rules.md) | 規則回測（模擬單）：照知識庫的規則做的報酬率，以及每條規則能不能回測的總表 |
+| [backtest-base-rate.md](backtest-base-rate.md) | 基準率回測：加權指數價位預測的機率起點，ATR 單位和固定百分比哪個準（C2，#265） |
 | [method-timing-revenue.md](method-timing-revenue.md) | 方法：回測的公布日對齊（法定期限）與月營收動能條件 |
 | [method-business-cycle.md](method-business-cycle.md) | 方法：景氣循環四階段的判斷指標與配置（美國觀點） |
 | [method-valuation-non-pb.md](method-valuation-non-pb.md) | 方法：不適用 P/B 的產業怎麼估值（同業比較、反推市場期待） |
