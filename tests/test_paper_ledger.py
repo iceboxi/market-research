@@ -421,3 +421,13 @@ def test_the_report_serializes_to_json():
     assert {o["id"]: o["deleted"] for o in data["orders"]}["O-20270104-0"] is True
     assert data["orders"][0]["result"]["events"][0]["date"] == D[0].isoformat()
     assert data["orders"][0]["order"] == order("O-20270104-0", STOCKS[0])
+
+
+def test_an_unscheduled_closure_is_not_a_missing_bar_but_an_open_day_is():
+    rows = {day: row for day, row in line(100).items() if day != D[1]}
+    data = {"0050.TW": rows, "2330.TW": rows}
+    records = [rec(order("O-20270104-a"), D[0])]
+    closed = build(records, last=D[2], data=data, sessions=[D[0], D[2]], closed_sessions=[D[1]])
+    opened = build(records, last=D[2], data=data)
+    assert closed.orders[0].missing_bars == ()
+    assert [(gap.symbol, gap.dates) for gap in opened.orders[0].missing_bars] == [("2330.TW", (D[1],)), ("0050.TW", (D[1],))]

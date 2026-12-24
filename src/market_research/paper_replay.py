@@ -268,6 +268,12 @@ def _replay_dca(run: _Replay) -> OrderResult:
     return run.result("holding" if shares else "waiting", invested, value, [benchmark])
 
 
+def market_benchmarks(order: dict) -> list[str]:
+    if market_of(order["trade_symbol"]) == "tw":
+        return [TW_BENCHMARK]
+    return [US_BENCHMARK] + [order["benchmark"]] * (order["benchmark"] != US_BENCHMARK)
+
+
 def _signal_close(signal: _Series, day: date) -> float | None:
     bar = signal.bars.get(day)
     return bar.close * bar.adjust if bar else None
@@ -360,9 +366,8 @@ def _replay_single(run: _Replay, can_enter, close_session) -> OrderResult:
     if fill_day is None:
         return run.result(status, invested, None)
     last = run.positions[-1]
-    markets = ([TW_BENCHMARK] if market_of(order["trade_symbol"]) == "tw"
-               else [US_BENCHMARK] + [order["benchmark"]] * (order["benchmark"] != US_BENCHMARK))
-    benchmarks = [_leg(run, name, name, [(fill_day, UNIT_CASH)], exit_day, reinvest=False) for name in markets]
+    benchmarks = [_leg(run, name, name, [(fill_day, UNIT_CASH)], exit_day, reinvest=False)
+                  for name in market_benchmarks(order)]
     if order["stress_class"] in HOLD_BENCHMARK_CLASSES:
         symbol = order["trade_symbol"]
         benchmarks.append(_leg(run, f"hold:{symbol}", symbol, [(run.start, UNIT_CASH)], exit_day, reinvest=False))

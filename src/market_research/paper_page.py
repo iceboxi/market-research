@@ -52,7 +52,7 @@ def assumptions_html(a: dict) -> str:
         f"{_rate(a['stock_sell_tax'])}）。零滑價、沒有 20 元低消、不含股利稅。基準也扣一樣的成本。",
         f"零股照比例計。1 單位 {_money(a['unit_cash'])} 元；實驗帳本本金 {_money(a['experimental_capital'])} 元，"
         f"現金不計息；驗證帳本每月第一個交易日開盤投入 {_money(a['dca_contribution'])} 元。",
-        "成交在下一個交易日開盤；一字鎖死或停牌就順延。資料不足的單和帳本標「無法評估」，不補值。",
+        "成交在下一個交易日開盤；一字鎖死或停牌就順延；中間缺日線的日子照停牌處理，在「說明」標示缺哪一天。資料不足的單和帳本標「無法評估」，不補值。",
         "公司行動照 FinMind 的除權息、分割和減資調整股數與現金；現金減資退還的錢沒有欄位，併進參考價比率，"
         "等於照參考價再投入。超過漲跌幅、公司行動又解釋不了的跳空，那張單標「無法評估」。",
         f"美股：手續費 {_rate(a.get('us_fee', 0.0))}、沒有漲跌幅；價位線用沒有除息調整的原始價，分割會調整。"
@@ -149,7 +149,8 @@ def _order_row(entry: dict) -> str:
     result = entry.get("result") or {}
     reason = entry["reason"] or (_exit_reason(result) if entry["status"] == "closed" else "")
     marks = [text for flag, text in ((entry["edited"], EDITED), (entry["deleted"], DELETED)) if flag]
-    note = "；".join([reason, *marks] if reason else marks)
+    gaps = [f"{gap['symbol']} 缺 {'、'.join(gap['dates'])} 日線" for gap in entry["missing_bars"]]
+    note = "；".join([*([reason] if reason else []), *gaps, *marks])
     status = entry["status"]
     badge = f'<span class="badge {STATUS_BADGE.get(status, "")}">{_e(STATUS.get(status, status))}</span>'
     return (f'<tr id="{_e(entry["id"])}"><td>{_e(entry["id"])}</td><td>{_e(LEDGER_TITLES.get(entry["ledger"], entry["ledger"]))}</td>'

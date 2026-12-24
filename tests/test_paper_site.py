@@ -218,6 +218,24 @@ def test_a_us_order_runs_on_yahoo_bars_and_twd_x_and_shows_its_us_benchmarks(tmp
     assert BARS_SOURCE in page and "<td>TWD=X</td>" in page and "美股：手續費 0%" in page
 
 
+def test_the_page_names_the_days_a_symbol_has_no_bar(tmp_path):
+    repo = make_repo(tmp_path, [DCA, NET])
+    full = FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 101.0), "CIBR": (100.0, 95.0)})
+    gone = {"NET": US_SESSIONS[US_START + 2:US_START + 4], "SPY": US_SESSIONS[US_START + 3:US_START + 4]}
+
+    def us(symbol, since):
+        bars, actions = full(symbol, since)
+        return bars.drop([pd.Timestamp(day) for day in gone.get(symbol, [])]), actions
+
+    payload = script.run(repo, NOW, FakeBars({"0050.TW": (60.0, 60.0)}), no_actions, (), us, fx_30)
+    assert json.loads(json.dumps(payload))["orders"][1]["missing_bars"][0] == {
+        "symbol": "NET", "dates": [day.isoformat() for day in gone["NET"]]}
+    page = build_and_read(repo, payload)
+    a, b = gone["NET"]
+    assert row_cells(page, NET["id"])[10] == f"NET 缺 {a}、{b} 日線；SPY 缺 {b} 日線"
+    assert row_cells(page, DCA["id"])[10] == ""
+
+
 def test_a_missing_rate_skips_one_ledger_day_and_the_page_shows_the_last_evaluated_one(tmp_path):
     repo = make_repo(tmp_path, [NET])
     us = FakeUS({"NET": (100.0, 120.0), "SPY": (100.0, 100.0), "CIBR": (100.0, 100.0)})

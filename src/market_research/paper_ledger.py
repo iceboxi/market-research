@@ -20,7 +20,8 @@ import pandas as pd
 
 from market_research.corporate_actions import Action
 from market_research.paper_orders import TW_BENCHMARK, PaperBook, market_of, start_session, stress_loss
-from market_research.paper_replay import UNIT_CASH, Gate, OrderResult, always_enter, hold_benchmark, replay_order
+from market_research.paper_replay import (UNIT_CASH, Gate, OrderResult, always_enter, hold_benchmark, market_benchmarks,
+                                          replay_order)
 from market_research.rule_backtest import xirr
 
 EXPERIMENTAL_CAPITAL = 1_000_000.0
@@ -90,6 +91,12 @@ class LedgerSummary:
 
 
 @dataclass(frozen=True)
+class MissingBars:
+    symbol: str
+    dates: tuple[date, ...]
+
+
+@dataclass(frozen=True)
 class OrderEntry:
     id: str
     ledger: str
@@ -103,6 +110,7 @@ class OrderEntry:
     deleted: bool
     order: dict  # the First seen version, whose levels the replay used
     result: OrderResult | None
+    missing_bars: tuple[MissingBars, ...]  # shown only: the replay treats these days as a suspension
 
 
 @dataclass(frozen=True)
@@ -179,7 +187,26 @@ def _without_close(order: dict) -> dict:
     return {key: value for key, value in order.items() if key != "close_event"}
 
 
-def _entry(order: _Order) -> OrderEntry:
+def _missing_bars(order: _Order, sessions: Sequence[date], bars: Mapping[str, pd.DataFrame]) -> tuple[MissingBars, ...]:
+    """Sessions without a bar between two bars of a symbol the order reads, from its start until it ended.
+
+    Days after a symbol's last bar are left to the replay, which reports them as 日線只到….
+    """
+    if order.start is None:
+        return ()
+    ended = order.result.positions[-1].date if order.result.status in ("closed", "not_entered") else sessions[-1]
+    missing = []
+    for symbol in dict.fromkeys((order.entry["trade_symbol"], order.entry["signal_symbol"], *market_benchmarks(order.entry))):
+        if symbol not in bars:
+            continue
+        have = {day for day in (pd.Timestamp(index).date() for index in bars[symbol].index) if day <= sessions[-1]}
+        dates = tuple(s for s in sessions if order.start <= s <= ended and s not in have and s < max(have, default=s))
+        if dates:
+            missing.append(MissingBars(symbol, dates))
+    return tuple(missing)
+
+
+def _entry(order: _Order, sessions: Sequence[date], bars: Mapping[str, pd.DataFrame]) -> OrderEntry:
     result = order.result
     if result is None:
         status, reason = "not_started", ""
@@ -187,7 +214,8 @@ def _entry(order: _Order) -> OrderEntry:
         status = result.status
         reason = result.not_evaluated or next((e.reason for e in result.events if e.kind == "not_entered"), "")
     return OrderEntry(order.id, order.entry["ledger"], order.entry["template"], order.entry["trade_symbol"],
-                      order.first_seen, order.start, status, reason, order.edited, order.deleted, order.entry, result)
+                      order.first_seen, order.start, status, reason, order.edited, order.deleted, order.entry, result,
+                      _missing_bars(order, sessions, bars))
 
 
 def _value_on(result: OrderResult, day: date) -> float | None:
@@ -523,4 +551,4 @@ def build_ledgers(book: PaperBook, history: dict, sessions: Sequence[date], bars
         _experimental([o for o in started if o.entry["ledger"] == "experimental"], sessions, resume_days,
                       results_fn, benchmark_fn, _Clock(calendars["us"], fx)),
     )
-    return LedgerReport(sessions[-1], ledgers, tuple(_entry(o) for o in orders))
+    return LedgerReport(sessions[-1], ledgers, tuple(_entry(o, calendars[o.market], bars) for o in orders))
