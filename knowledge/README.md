@@ -19,6 +19,7 @@
 | [method-business-cycle.md](method-business-cycle.md) | 方法：景氣循環四階段的判斷指標與配置（美國觀點） |
 | [method-valuation-non-pb.md](method-valuation-non-pb.md) | 方法：不適用 P/B 的產業怎麼估值（同業比較、反推市場期待） |
 | [risk-policy.md](risk-policy.md) | 風險政策：模擬單的雙帳本、最大回撤 −60%、壓力損失表、曝險上限與基準 |
+| [trading-discipline.md](trading-discipline.md) | 交易紀律清單：給真人執行用的行為與情緒防呆（與模擬帳本分軌，非買賣建議） |
 | [predictions.yaml](predictions.yaml) | 預測紀錄：可以到期判定的預測和回顧（[寫法](#預測紀錄)） |
 | [lessons.md](lessons.md) | 教訓清冊：從預測紀錄跨筆整理出來的重複錯誤，以及現在怎麼防 |
 | [calendar.md](calendar.md) | 事件日曆：接下來要追蹤的財報、營收和總經事件，未來事件只寫在這裡 |

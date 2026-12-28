@@ -33,6 +33,7 @@ INDEX_SOURCE = "README.md"
 GUIDE_PAGE = "guide.html"
 LEDGER_SOURCE = "predictions.yaml"
 PAPER_SOURCE = "paper_orders.yaml"
+DISCIPLINE_SOURCE = "trading-discipline.md"
 # h2 sections collapsed on topic and method pages: history, not the current state (#211).
 COLLAPSED_SECTIONS = ("數字快照", "證據紀錄", "更新紀錄", "應用紀錄")
 DATED_BULLET = re.compile(r"^- \*\*\d{4}-\d{2}-\d{2}")
@@ -446,10 +447,13 @@ def build_knowledge_site(src_dir: Path, out_dir: Path, *, repo_url: str = DEFAUL
         body, title = render_source(name, text, link, panel)
         rendered[name] = (link(name), body, title or Path(name).stem)
     topics = [(rendered[n][0], rendered[n][2]) for n in sorted(dashboards)]
-    reference = [(rendered[n][0], rendered[n][2]) for n in sorted(rendered) if n not in dashboards and n != INDEX_SOURCE]
+    reference = [(rendered[n][0], rendered[n][2]) for n in sorted(rendered)
+                 if n not in dashboards and n not in (INDEX_SOURCE, DISCIPLINE_SOURCE)]
     if INDEX_SOURCE in rendered:
         reference.append((GUIDE_PAGE, "寫法"))
     main = [("index.html", "總覽"), *topics, ("predictions.html", "預測"), ("paper.html", "模擬單")]
+    if DISCIPLINE_SOURCE in rendered:
+        main.append((rendered[DISCIPLINE_SOURCE][0], "紀律清單"))
     ledger = _ledger(src_dir)
     run_url = (data or {}).get("run_url")
     run_link = f'<a href="{_e(run_url)}">排程執行紀錄</a>' if run_url else "排程沒有產生判定資料"
