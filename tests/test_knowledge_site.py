@@ -135,3 +135,27 @@ def test_whole_line_html_comments_are_hidden():
     assert "&lt;!-- kept --&gt;" in body
     two, _ = render_markdown("<!-- a --> visible <!-- b -->")
     assert "visible" in two
+
+
+def test_trading_discipline_page_is_promoted_to_main_nav(tmp_path: Path):
+    src = tmp_path / "kb"
+    src.mkdir()
+    (src / "README.md").write_text("# 知識庫\n\n| 檔案 |\n| --- |\n| [trading-discipline.md](trading-discipline.md) |\n",
+                                    encoding="utf-8")
+    (src / "trading-discipline.md").write_text(
+        "# 交易紀律清單\n\n| 代號 | 項目 |\n| --- | --- |\n| D1 | 寫下理由 |\n\n## 更新紀錄\n\n- **2026-12-28**：建檔。\n",
+        encoding="utf-8",
+    )
+    written = build_knowledge_site(src, tmp_path / "out", generated=datetime(2026, 12, 28, 13, 0, tzinfo=timezone.utc))
+    assert (tmp_path / "out" / "trading-discipline.html") in written
+    page = (tmp_path / "out" / "trading-discipline.html").read_text(encoding="utf-8")
+    nav = re.search(r"<nav[^>]*>(.*?)</nav>", page, re.S).group(1)
+    main_nav, ref_menu = nav.split("<details>", 1)
+    discipline_link = '<a href="trading-discipline.html" aria-current="page">紀律清單</a>'
+    assert discipline_link in main_nav
+    assert main_nav.index('href="paper.html"') < main_nav.index(discipline_link)
+    assert '<summary aria-current="false">參考</summary>' in ref_menu
+    menu = ref_menu.split('<div class="menu">', 1)[1]
+    assert "trading-discipline.html" not in menu
+    assert '<details class="fold" id="更新紀錄">' in page
+    assert "<title>交易紀律清單 — 知識庫</title>" in page
